@@ -12,6 +12,7 @@ import {
   ExpenseEntry,
   ShoppingItem,
   PriceBookItem,
+  ColorArchiveEntry,
   WebPhoto,
   PrintSettings,
   SystemConstants,
@@ -19,6 +20,11 @@ import {
   WeatherCondition,
   SupplyStopPin,
 } from './types';
+import {
+  buildShoppingItemsFromJob,
+  extractCompletedColorArchiveEntries,
+  mergeColorArchiveEntries,
+} from './utils/toolsInterconnect';
 import {
   DEFAULT_NOTE_FOLDERS,
   BUILT_IN_FOLDER_IDS,
@@ -74,7 +80,7 @@ import { CustomerModal } from './components/modals/CustomerModal';
 import { FolderViewModal } from './components/modals/FolderViewModal';
 import { JobModal } from './components/modals/JobModal';
 import { TaxReportModal } from './components/modals/TaxReportModal';
-import { PaintCalcModal } from './components/modals/PaintCalcModal';
+import { PaintCalcModal, CalcToEstimatePayload } from './components/modals/PaintCalcModal';
 import { ExpenseModal } from './components/modals/ExpenseModal';
 import { ShoppingListModal } from './components/modals/ShoppingListModal';
 import { PriceBookModal } from './components/modals/PriceBookModal';
@@ -162,6 +168,7 @@ function buildMetaFingerprint(data: {
   mileage: MileageEntry[];
   shoppingList: ShoppingItem[];
   priceBook: PriceBookItem[];
+  colorArchive: ColorArchiveEntry[];
   customSupplyPins: SupplyStopPin[];
   settings: PrintSettings;
   constants: SystemConstants;
@@ -206,6 +213,10 @@ export default function App() {
   });
   const [priceBook, setPriceBook] = useState<PriceBookItem[]>(() => {
     const cached = readLocalCacheSync<PriceBookItem[]>('KMaster_PriceBook', []);
+    return Array.isArray(cached) ? cached : [];
+  });
+  const [colorArchive, setColorArchive] = useState<ColorArchiveEntry[]>(() => {
+    const cached = readLocalCacheSync<ColorArchiveEntry[]>('KMaster_ColorDb', []);
     return Array.isArray(cached) ? cached : [];
   });
   const [webPhotos, setWebPhotos] = useState<WebPhoto[]>([]);
@@ -269,6 +280,7 @@ export default function App() {
     mileage,
     shoppingList,
     priceBook,
+    colorArchive,
     customSupplyPins,
     settings,
     constants,
@@ -281,6 +293,7 @@ export default function App() {
     mileage,
     shoppingList,
     priceBook,
+    colorArchive,
     customSupplyPins,
     settings,
     constants,
@@ -298,6 +311,16 @@ export default function App() {
   const [isFollowingGps, setIsFollowingGps] = useState<boolean>(false);
 
   // Backup health
+  const [lastBackupTs, setLastBackupTs] = useState<number | null>(() => {
+    try {
+      const raw = localStorage.getItem('KMaster_LastBackupTS');
+      if (!raw) return null;
+      const parsed = Number(raw);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    } catch {
+      return null;
+    }
+  });
   const [isBackupDue, setIsBackupDue] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
@@ -311,6 +334,7 @@ export default function App() {
   const [taxReportOpen, setTaxReportOpen] = useState(false);
   const [calcOpen, setCalcOpen] = useState(false);
   const [expenseOpen, setExpenseOpen] = useState(false);
+  const [expenseInitialCustomerId, setExpenseInitialCustomerId] = useState<number | null>(null);
   const [shoppingListOpen, setShoppingListOpen] = useState(false);
   const [priceBookOpen, setPriceBookOpen] = useState(false);
   const [colorDbOpen, setColorDbOpen] = useState(false);
@@ -502,6 +526,7 @@ export default function App() {
       let activeMileage = await loadRecord<MileageEntry[]>('KMaster_Mil', []);
       let activeShopping = await loadRecord<ShoppingItem[]>('KMaster_Shopping', []);
       let activePriceBook = await loadRecord<PriceBookItem[]>('KMaster_PriceBook', []);
+      let activeColorArchive = await loadRecord<ColorArchiveEntry[]>('KMaster_ColorDb', []);
       let activeWebPhotos = await loadRecord<WebPhoto[]>('KMaster_WebPhotos', []);
       const activeCustomPins = await loadRecord<SupplyStopPin[]>('KMaster_MapPins', []);
       let activeSettings = await loadRecord<PrintSettings>('KMaster_Settings', DEFAULT_PRINT_SETTINGS);
@@ -558,6 +583,7 @@ export default function App() {
         ? activeNotes.map((n) => normalizeFieldNote(n, activeNoteFolders))
         : [];
       const normalizedCustomPins = Array.isArray(activeCustomPins) ? activeCustomPins : [];
+      const normalizedColorArchive = Array.isArray(activeColorArchive) ? activeColorArchive : [];
       setCustomers(activeCustomers);
       setNoteFolders(activeNoteFolders);
       setNotes(normalizedNotes);
@@ -565,6 +591,7 @@ export default function App() {
       setMileage(activeMileage);
       setShoppingList(activeShopping);
       setPriceBook(activePriceBook);
+      setColorArchive(normalizedColorArchive);
       setWebPhotos(activeWebPhotos);
       setCustomSupplyPins(normalizedCustomPins);
       setSettings(activeSettings);
@@ -582,6 +609,7 @@ export default function App() {
         mileage: activeMileage,
         shoppingList: activeShopping,
         priceBook: activePriceBook,
+        colorArchive: normalizedColorArchive,
         customSupplyPins: normalizedCustomPins,
         settings: activeSettings,
         constants: activeConstants,
@@ -661,6 +689,10 @@ export default function App() {
           params.applyMeta && params.meta && Array.isArray(params.meta.priceBook)
             ? params.meta.priceBook
             : currentLocal.priceBook;
+        const nextColorArchive =
+          params.applyMeta && params.meta && Array.isArray(params.meta.colorArchive)
+            ? params.meta.colorArchive
+            : currentLocal.colorArchive;
         const nextCustomPins =
           params.applyMeta && params.meta && Array.isArray(params.meta.customSupplyPins)
             ? params.meta.customSupplyPins
@@ -687,6 +719,7 @@ export default function App() {
           mileage: nextMileage,
           shoppingList: nextShopping,
           priceBook: nextPriceBook,
+          colorArchive: nextColorArchive,
           customSupplyPins: nextCustomPins,
           settings: nextSettings,
           constants: nextConstants,
@@ -700,6 +733,7 @@ export default function App() {
           mileage: nextMileage,
           shoppingList: nextShopping,
           priceBook: nextPriceBook,
+          colorArchive: nextColorArchive,
           customSupplyPins: nextCustomPins,
           settings: nextSettings,
           constants: nextConstants,
@@ -720,6 +754,7 @@ export default function App() {
           setMileage(nextMileage);
           setShoppingList(nextShopping);
           setPriceBook(nextPriceBook);
+          setColorArchive(nextColorArchive);
           setCustomSupplyPins(nextCustomPins);
           setSettings(nextSettings);
           setConstants(nextConstants);
@@ -737,6 +772,7 @@ export default function App() {
             saveRecord('KMaster_Mil', nextMileage),
             saveRecord('KMaster_Shopping', nextShopping),
             saveRecord('KMaster_PriceBook', nextPriceBook),
+            saveRecord('KMaster_ColorDb', nextColorArchive),
             saveRecord('KMaster_MapPins', nextCustomPins),
             saveRecord('KMaster_Settings', nextSettings),
             saveRecord('KMaster_Constants', nextConstants)
@@ -979,6 +1015,7 @@ export default function App() {
             mileage: latestSnap.mileage,
             shoppingList: latestSnap.shoppingList,
             priceBook: latestSnap.priceBook,
+            colorArchive: latestSnap.colorArchive,
             customSupplyPins: latestSnap.customSupplyPins,
             settings: latestSnap.settings,
             constants: latestSnap.constants,
@@ -1121,6 +1158,7 @@ export default function App() {
       mileage,
       shoppingList,
       priceBook,
+      colorArchive,
       customSupplyPins,
       settings,
       constants,
@@ -1151,6 +1189,7 @@ export default function App() {
     mileage,
     shoppingList,
     priceBook,
+    colorArchive,
     customSupplyPins,
     settings,
     constants,
@@ -1202,6 +1241,7 @@ export default function App() {
           mileage,
           shoppingList,
           priceBook,
+          colorArchive,
           customSupplyPins,
           settings,
           constants,
@@ -1217,6 +1257,7 @@ export default function App() {
       mileage,
       shoppingList,
       priceBook,
+      colorArchive,
       customSupplyPins,
       settings,
       constants,
@@ -1551,6 +1592,8 @@ export default function App() {
         recordSilentMileage({
           id: Date.now() + idx,
           projId: typeof job.id === 'number' ? job.id : undefined,
+          customerId: nextCust.id,
+          customerName: nextCust.name,
           date: today,
           vehicle: 'Work Van / Truck',
           miles: estTotalMiles,
@@ -1564,6 +1607,8 @@ export default function App() {
           upsertSilentMileage({
             id: Date.now() + idx,
             projId: typeof job.id === 'number' ? job.id : undefined,
+            customerId: nextCust.id,
+            customerName: nextCust.name,
             date: today,
             vehicle: 'Work Van / Truck',
             miles: roadTotal,
@@ -1572,6 +1617,258 @@ export default function App() {
           });
         });
       });
+    }
+
+    // Auto-archive paint colors, sheens, formulas & room names to Color DB whenever a customer or job is Complete / Paid
+    const hasCompletedWork =
+      isJobCompletedOrPaid(nextCust.statusOverride) ||
+      (nextCust.jobs || []).some((j) => isJobCompletedOrPaid(j.status));
+    if (hasCompletedWork) {
+      const incomingArchive = extractCompletedColorArchiveEntries(nextCust, getLocalTodayIso());
+      if (incomingArchive.length > 0) {
+        setColorArchive((prevArchive) => {
+          const { merged, addedCount } = mergeColorArchiveEntries(prevArchive, incomingArchive);
+          if (addedCount > 0) {
+            saveRecord('KMaster_ColorDb', merged);
+            showToast(`🎨 Archived ${addedCount} paint formula${addedCount === 1 ? '' : 's'} to Color DB`);
+            return merged;
+          }
+          return prevArchive;
+        });
+      }
+    }
+  };
+
+  // One-tap Round-Trip IRS Mileage logger from Customer Folder (2119 Barton Ave -> customer -> 2119 Barton Ave)
+  const handleLogCustomerRoundTripMileage = (cust: Customer) => {
+    const hasCoords =
+      typeof cust.lat === 'number' &&
+      typeof cust.lng === 'number' &&
+      Number.isFinite(cust.lat) &&
+      Number.isFinite(cust.lng);
+    const coords = hasCoords
+      ? { lat: cust.lat as number, lng: cust.lng as number }
+      : resolveApproxWisconsinCoords(cust.address || '', cust.id);
+
+    const fallbackDrive = estimateDriveFromBase(coords.lat, coords.lng);
+    const today = getLocalTodayIso();
+    const entryId = Date.now();
+    const autoLogKey = `manual-rt:${cust.id}:${entryId}`;
+    const estMiles = Math.max(0.2, Math.round(fallbackDrive.roundTripMiles * 10) / 10);
+
+    const entry: MileageEntry = {
+      id: entryId,
+      customerId: cust.id,
+      customerName: cust.name,
+      date: today,
+      vehicle: 'Work Van / Truck',
+      miles: estMiles,
+      purpose: `Round-Trip IRS Mileage (from 2119 Barton Ave): ${cust.name}`,
+      autoLogKey,
+    };
+
+    setMileage((prev) => {
+      const updated = [entry, ...prev];
+      saveRecord('KMaster_Mil', updated);
+      return updated;
+    });
+
+    showToast(
+      `🚗 Logged ${estMiles.toFixed(1)} mi RT IRS mileage for ${cust.name} → Tax Report`
+    );
+
+    fetchDriveFromBase(coords.lat, coords.lng).then((roadDrive) => {
+      if (!roadDrive.isRoadData) return;
+      const roadMiles = Math.max(0.2, Math.round(roadDrive.roundTripMiles * 10) / 10);
+      upsertSilentMileage({
+        ...entry,
+        miles: roadMiles,
+      });
+    });
+  };
+
+  // Push project paint products, sheens, colors, gallons & prep supplies straight into store-grouped Shopping List
+  const handleSendJobToShoppingList = (cust: Customer, job: JobProject) => {
+    const generated = buildShoppingItemsFromJob(cust, job, constants.spreadRate || 350);
+    if (generated.length === 0) {
+      showToast('Add room dimensions, paint products, or prep items first');
+      return;
+    }
+
+    const existingKeys = new Set(
+      shoppingList
+        .filter((i) => !i.checked)
+        .map((i) => `${(i.customerName || '').toLowerCase()}::${i.name.toLowerCase()}`)
+    );
+
+    const baseId = Date.now();
+    const toAdd: ShoppingItem[] = [];
+    generated.forEach((item, idx) => {
+      const key = `${(item.customerName || '').toLowerCase()}::${item.name.toLowerCase()}`;
+      if (!existingKeys.has(key)) {
+        existingKeys.add(key);
+        toAdd.push({
+          id: baseId + idx,
+          name: item.name,
+          qty: item.qty,
+          checked: false,
+          store: item.store,
+          customerName: item.customerName,
+          jobTitle: item.jobTitle,
+          details: item.details,
+        });
+      }
+    });
+
+    if (toAdd.length === 0) {
+      showToast('All paint & supply items for this project are already on your Shopping List');
+      return;
+    }
+
+    const updated = [...toAdd, ...shoppingList];
+    setShoppingList(updated);
+    saveRecord('KMaster_Shopping', updated);
+    showToast(
+      `🛒 Sent ${toAdd.length} paint & supply item${toAdd.length === 1 ? '' : 's'} to Shopping List`
+    );
+  };
+
+  // Push Calculator surface sqft & 2-coat gallons directly into a Customer Estimate as a room line item
+  const handleSendCalcToEstimate = (payload: CalcToEstimatePayload) => {
+    const newRoom: RoomArea = {
+      n: payload.roomName,
+      r: Math.max(0, Math.round(payload.netSqft * 1.0)),
+      len: payload.length > 0 ? payload.length : undefined,
+      hgt: payload.height > 0 ? payload.height : undefined,
+      og: payload.gallons,
+      sp: true,
+      prod: '',
+      color: '',
+      sheen: '',
+      prep: [],
+    };
+
+    let targetCust: Customer | null = null;
+    let targetJob: JobProject | null = null;
+
+    if (payload.customerId === 'NEW') {
+      const now = Date.now();
+      const newJob: JobProject = {
+        id: now + 1,
+        title: 'Calculated Paint Estimate',
+        date: new Date().toLocaleDateString(),
+        status: 'DRAFT',
+        showLaborTotal: true,
+        showOverallTotal: false,
+        matsIncluded: false,
+        paintRate: '1.00',
+        repairRate: constants.repairRate || 75,
+        disc: 0,
+        discType: 'PCT',
+        discLabel: '',
+        matVal: Math.round((parseFloat(payload.gallons) || 0) * (constants.paintCostPerGal || 65)),
+        sunVal: 0,
+        depo: 0,
+        payments: [],
+        prepScope: '',
+        scope: `${payload.roomName} — ${payload.netSqft} net sq ft (${payload.gallons} gal 2-coat estimate)`,
+        rooms: [newRoom],
+        repairs: [],
+        rtMiles: 0,
+        workDays: 1,
+        schedDate: '',
+        schedEndDate: '',
+      };
+      const newCust: Customer = {
+        id: now,
+        name: payload.newCustomerName || 'New Customer',
+        address: '',
+        phone: '',
+        email: '',
+        notes: '',
+        statusOverride: 'AUTO',
+        files: [],
+        jobs: [newJob],
+        createdAt: new Date().toISOString(),
+        lastActive: now,
+      };
+      const updatedCustomers = [newCust, ...customers];
+      setCustomers(updatedCustomers);
+      saveRecord('KMaster_C', updatedCustomers);
+      targetCust = newCust;
+      targetJob = newJob;
+    } else {
+      const existing = customers.find((c) => c.id === payload.customerId);
+      if (!existing) return;
+
+      const existingJobs = [...(existing.jobs || [])];
+      const openJobIdx = existingJobs.findIndex((j) => !isJobCompletedOrPaid(j.status));
+      if (openJobIdx > -1) {
+        const job = existingJobs[openJobIdx];
+        const nextRooms = [...(job.rooms || []), newRoom];
+        const nextEstimate = job.estimate
+          ? {
+              ...job.estimate,
+              rooms: [...(job.estimate.rooms || []), newRoom],
+              updatedAt: new Date().toISOString(),
+            }
+          : undefined;
+        const updatedJob: JobProject = {
+          ...job,
+          rooms: nextRooms,
+          ...(nextEstimate ? { estimate: nextEstimate } : {}),
+        };
+        existingJobs[openJobIdx] = updatedJob;
+        targetJob = updatedJob;
+      } else {
+        const newJob: JobProject = {
+          id: Date.now(),
+          title: 'Calculated Paint Estimate',
+          date: new Date().toLocaleDateString(),
+          status: 'DRAFT',
+          showLaborTotal: true,
+          showOverallTotal: false,
+          matsIncluded: false,
+          paintRate: '1.00',
+          repairRate: constants.repairRate || 75,
+          disc: 0,
+          discType: 'PCT',
+          discLabel: '',
+          matVal: Math.round((parseFloat(payload.gallons) || 0) * (constants.paintCostPerGal || 65)),
+          sunVal: 0,
+          depo: 0,
+          payments: [],
+          prepScope: '',
+          scope: `${payload.roomName} — ${payload.netSqft} net sq ft (${payload.gallons} gal 2-coat estimate)`,
+          rooms: [newRoom],
+          repairs: [],
+          rtMiles: 0,
+          workDays: 1,
+          schedDate: '',
+          schedEndDate: '',
+        };
+        existingJobs.push(newJob);
+        targetJob = newJob;
+      }
+
+      const updatedCust: Customer = {
+        ...existing,
+        jobs: existingJobs,
+        lastActive: Date.now(),
+      };
+      handleUpdateCustomer(updatedCust);
+      targetCust = updatedCust;
+    }
+
+    setCalcOpen(false);
+    if (targetCust && targetJob) {
+      setActiveFolderCustomer(targetCust);
+      setJobModalCustomer(targetCust);
+      setActiveEditingJob(targetJob);
+      setJobModalInitialMode('ESTIMATE');
+      showToast(
+        `📐 Added "${payload.roomName}" (${payload.netSqft} sqft • ${payload.gallons} gal) → ${targetCust.name}`
+      );
     }
   };
 
@@ -1988,7 +2285,9 @@ export default function App() {
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
 
-    localStorage.setItem('KMaster_LastBackupTS', Date.now().toString());
+    const backupNow = Date.now();
+    localStorage.setItem('KMaster_LastBackupTS', backupNow.toString());
+    setLastBackupTs(backupNow);
     setIsBackupDue(false);
     showToast(`✔ Full Backup Downloaded (${filename})`);
   };
@@ -2724,12 +3023,16 @@ export default function App() {
             onOpenCalc={() => setCalcOpen(true)}
             onOpenPriceBook={() => setPriceBookOpen(true)}
             onOpenColorDb={() => setColorDbOpen(true)}
-            onOpenExpenses={() => setExpenseOpen(true)}
+            onOpenExpenses={() => {
+              setExpenseInitialCustomerId(null);
+              setExpenseOpen(true);
+            }}
             onOpenShoppingList={() => setShoppingListOpen(true)}
             onSyncCalendar={() => setCalendarSyncOpen(true)}
             onOpenSettings={() => setSettingsOpen(true)}
             onOpenCloudSync={() => setCloudSyncOpen(true)}
             cloudSync={cloudSyncAccountProps}
+            lastBackupTs={lastBackupTs}
           />
         )}
       </main>
@@ -2759,6 +3062,9 @@ export default function App() {
           customer={activeFolderCustomer}
           filedNotes={notes.filter((n) => n.linkedCustomerId === activeFolderCustomer.id)}
           noteFolders={noteFolders}
+          expenses={expenses}
+          mileage={mileage}
+          irsRate={constants.irsRate || 0.67}
           onClose={() => setActiveFolderCustomer(null)}
           onUpdateCustomer={handleUpdateCustomer}
           onDeleteCustomer={handleDeleteCustomer}
@@ -2777,6 +3083,12 @@ export default function App() {
           onScheduleEstimate={() => handleScheduleEstimate(activeFolderCustomer)}
           onShareBusinessCard={() => setShareBusinessCardOpen(true)}
           onMarkCalendarSynced={(cId, ts) => handleMarkCustomersCalendarSynced([cId], ts)}
+          onLogRoundTripMileage={handleLogCustomerRoundTripMileage}
+          onLogCustomerExpense={(cust) => {
+            setExpenseInitialCustomerId(cust.id);
+            setExpenseOpen(true);
+          }}
+          onSendJobToShoppingList={handleSendJobToShoppingList}
           onAddCustomerNote={(cust) => {
             stopNoteDictation();
             setEditingNote(null);
@@ -2831,6 +3143,7 @@ export default function App() {
           }}
           onUpdateCustomer={handleUpdateCustomer}
           onSaveJob={handleSaveJob}
+          onSendToShoppingList={handleSendJobToShoppingList}
           onShareBusinessCard={() => setShareBusinessCardOpen(true)}
           onToast={showToast}
         />
@@ -3137,12 +3450,21 @@ export default function App() {
       )}
 
       {/* Paint Calculator Modal */}
-      {calcOpen && <PaintCalcModal constants={constants} onClose={() => setCalcOpen(false)} />}
+      {calcOpen && (
+        <PaintCalcModal
+          constants={constants}
+          customers={customers}
+          onSendToEstimate={handleSendCalcToEstimate}
+          onClose={() => setCalcOpen(false)}
+        />
+      )}
 
       {/* Expenses Modal */}
       {expenseOpen && (
         <ExpenseModal
           expenses={expenses}
+          customers={customers}
+          initialCustomerId={expenseInitialCustomerId}
           onSaveExpense={(entry) => {
             const updated = [entry, ...expenses];
             setExpenses(updated);
@@ -3153,7 +3475,10 @@ export default function App() {
             setExpenses(updated);
             saveRecord('KMaster_Exp', updated);
           }}
-          onClose={() => setExpenseOpen(false)}
+          onClose={() => {
+            setExpenseOpen(false);
+            setExpenseInitialCustomerId(null);
+          }}
           onToast={showToast}
         />
       )}
@@ -3163,7 +3488,16 @@ export default function App() {
         <ShoppingListModal
           items={shoppingList}
           onAddItem={(item) => {
-            const updated = [{ id: Date.now(), name: item.name, qty: item.qty, checked: false }, ...shoppingList];
+            const updated = [
+              {
+                id: Date.now(),
+                name: item.name,
+                qty: item.qty,
+                checked: false,
+                store: item.store,
+              },
+              ...shoppingList,
+            ];
             setShoppingList(updated);
             saveRecord('KMaster_Shopping', updated);
           }}
@@ -3176,6 +3510,12 @@ export default function App() {
             const updated = shoppingList.filter((i) => i.id !== id);
             setShoppingList(updated);
             saveRecord('KMaster_Shopping', updated);
+          }}
+          onClearChecked={() => {
+            const updated = shoppingList.filter((i) => !i.checked);
+            setShoppingList(updated);
+            saveRecord('KMaster_Shopping', updated);
+            showToast('Cleared checked shopping items');
           }}
           onClose={() => setShoppingListOpen(false)}
           onToast={showToast}
@@ -3202,7 +3542,18 @@ export default function App() {
       )}
 
       {/* Color DB Modal */}
-      {colorDbOpen && <ColorDbModal customers={customers} onClose={() => setColorDbOpen(false)} />}
+      {colorDbOpen && (
+        <ColorDbModal
+          customers={customers}
+          colorArchive={colorArchive}
+          onDeleteArchiveEntry={(id) => {
+            const updated = colorArchive.filter((c) => c.id !== id);
+            setColorArchive(updated);
+            saveRecord('KMaster_ColorDb', updated);
+          }}
+          onClose={() => setColorDbOpen(false)}
+        />
+      )}
 
       {/* Regional Map Modal */}
       {regionalMapOpen && (
@@ -3326,7 +3677,19 @@ export default function App() {
       {/* Database Backup & Restore Modal (Full-State Portable JSON) */}
       <DataBackupModal
         isOpen={cloudSyncOpen}
-        onClose={() => setCloudSyncOpen(false)}
+        onClose={() => {
+          setCloudSyncOpen(false);
+          try {
+            const raw = localStorage.getItem('KMaster_LastBackupTS');
+            const parsed = raw ? Number(raw) : NaN;
+            if (Number.isFinite(parsed) && parsed > 0) {
+              setLastBackupTs(parsed);
+              setIsBackupDue(false);
+            }
+          } catch {
+            // Ignore storage read errors
+          }
+        }}
         workspaceData={{
           customers,
           notes,

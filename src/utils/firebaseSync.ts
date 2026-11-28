@@ -30,6 +30,7 @@ import {
   MileageEntry,
   ShoppingItem,
   PriceBookItem,
+  ColorArchiveEntry,
   SupplyStopPin,
   PrintSettings,
   SystemConstants,
@@ -288,6 +289,7 @@ export interface CloudAppMetaPayload {
   mileage: MileageEntry[];
   shoppingList: ShoppingItem[];
   priceBook: PriceBookItem[];
+  colorArchive?: ColorArchiveEntry[];
   customSupplyPins?: SupplyStopPin[];
   settings?: PrintSettings;
   constants?: SystemConstants;
@@ -319,6 +321,7 @@ export interface CloudWorkspacePayload {
   mileage: MileageEntry[];
   shoppingList: ShoppingItem[];
   priceBook: PriceBookItem[];
+  colorArchive?: ColorArchiveEntry[];
   customSupplyPins?: SupplyStopPin[];
   settings?: PrintSettings;
   constants?: SystemConstants;
@@ -432,6 +435,9 @@ export function buildAppMetaCloudDocData(
     mileageJson: JSON.stringify(meta.mileage || []),
     shoppingJson: JSON.stringify(meta.shoppingList || []),
     priceBookJson: JSON.stringify(meta.priceBook || []),
+    ...(Array.isArray(meta.colorArchive)
+      ? { colorArchiveJson: JSON.stringify(meta.colorArchive) }
+      : {}),
     customSupplyPinsJson: JSON.stringify(meta.customSupplyPins || []),
     settingsJson: JSON.stringify(meta.settings || {}),
     constantsJson: JSON.stringify(meta.constants || {}),
@@ -591,6 +597,7 @@ function parseAppMetaCloudDoc(d: Record<string, any>): CloudAppMetaPayload {
     mileage: d.mileageJson ? JSON.parse(d.mileageJson) : [],
     shoppingList: d.shoppingJson ? JSON.parse(d.shoppingJson) : [],
     priceBook: d.priceBookJson ? JSON.parse(d.priceBookJson) : [],
+    colorArchive: d.colorArchiveJson ? JSON.parse(d.colorArchiveJson) : undefined,
     customSupplyPins: d.customSupplyPinsJson ? JSON.parse(d.customSupplyPinsJson) : undefined,
     settings: d.settingsJson ? JSON.parse(d.settingsJson) : undefined,
     constants: d.constantsJson ? JSON.parse(d.constantsJson) : undefined,

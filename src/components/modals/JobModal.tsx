@@ -34,6 +34,7 @@ import {
   haversineMiles,
   resolveApproxWisconsinCoords,
 } from '../../utils/mapHelpers';
+import { exportSingleCustomerJobIcs } from '../../utils/calendarIcs';
 
 interface JobModalProps {
   customer: Customer;
@@ -45,6 +46,7 @@ interface JobModalProps {
   onSelectCustomer?: (customer: Customer) => void;
   onUpdateCustomer?: (updatedCustomer: Customer) => void;
   onSaveJob: (savedJob: JobProject) => void;
+  onSendToShoppingList?: (customer: Customer, job: JobProject) => void;
   onShareBusinessCard?: () => void;
   onToast: (msg: string) => void;
 }
@@ -110,6 +112,7 @@ export const JobModal: React.FC<JobModalProps> = ({
   onSelectCustomer,
   onUpdateCustomer,
   onSaveJob,
+  onSendToShoppingList,
   onShareBusinessCard,
   onToast,
 }) => {
@@ -1124,13 +1127,55 @@ export const JobModal: React.FC<JobModalProps> = ({
           </div>
 
           {/* Cal & Weather Buttons */}
-          <div className="grid grid-cols-2 gap-2 pt-1">
+          <div className={`grid ${schedDate ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2'} gap-2 pt-1`}>
+            {schedDate && (
+              <button
+                type="button"
+                data-job-ics-btn="true"
+                onClick={async () => {
+                  const previewJob: JobProject = {
+                    ...(job || ({} as JobProject)),
+                    id: job?.id || Date.now(),
+                    title: title || 'Painting Project',
+                    date: job?.date || new Date().toLocaleDateString(),
+                    status,
+                    showLaborTotal,
+                    showOverallTotal,
+                    matsIncluded,
+                    paintRate,
+                    repairRate,
+                    disc,
+                    discType,
+                    discLabel,
+                    matVal,
+                    sunVal,
+                    depo: 0,
+                    payments,
+                    prepScope,
+                    scope,
+                    rooms,
+                    repairs,
+                    rtMiles,
+                    workDays,
+                    schedDate,
+                    schedEndDate,
+                  };
+                  const res = await exportSingleCustomerJobIcs(customer, previewJob);
+                  if (res.exportedCount > 0) {
+                    onToast('📅 Downloaded Phone Calendar (.ics) event');
+                  }
+                }}
+                className="py-1.5 bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-black rounded-lg shadow cursor-pointer transition-transform active:scale-95"
+              >
+                📅 Add to Phone Calendar (.ics)
+              </button>
+            )}
             <button
               type="button"
               onClick={exportToGoogleCalendar}
               className="py-1.5 bg-[var(--accent-secondary)] text-white text-[11px] font-bold rounded-lg shadow cursor-pointer transition-transform active:scale-95"
             >
-              📅 Add to Google Calendar
+              📅 Google Calendar
             </button>
             <button
               type="button"
@@ -2217,6 +2262,70 @@ export const JobModal: React.FC<JobModalProps> = ({
             </div>
           )}
         </div>
+
+        {/* Send Paint & Supplies to Shopping List */}
+        {onSendToShoppingList && (
+          <button
+            type="button"
+            data-job-send-shopping-btn="true"
+            onClick={() => {
+              const liveSnap: ProjectDocumentSnapshot = {
+                showLaborTotal,
+                showOverallTotal,
+                matsIncluded,
+                internalNotes,
+                paintRate,
+                repairRate,
+                disc,
+                discType,
+                discLabel,
+                matVal,
+                sunVal,
+                depo: 0,
+                payments,
+                prepScope,
+                scope,
+                rooms: rooms.map(sanitizeRoom),
+                repairs,
+                updatedAt: new Date().toISOString(),
+              };
+              const liveJob: JobProject = {
+                id: job?.id || Date.now(),
+                title: title.trim() || 'Painting Project',
+                date: job?.date || new Date().toLocaleDateString(),
+                status,
+                showLaborTotal,
+                showOverallTotal,
+                matsIncluded,
+                internalNotes,
+                paintRate,
+                repairRate,
+                disc,
+                discType,
+                discLabel,
+                matVal,
+                sunVal,
+                depo: 0,
+                payments,
+                prepScope,
+                scope,
+                rooms: liveSnap.rooms,
+                repairs,
+                rtMiles,
+                workDays,
+                schedDate,
+                schedEndDate,
+                estimate: activeDocMode === 'ESTIMATE' ? liveSnap : estimateDraft,
+                finalBill: activeDocMode === 'FINAL_BILL' ? liveSnap : finalBillDraft,
+              };
+              onSendToShoppingList(customer, liveJob);
+            }}
+            className="w-full py-2.5 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-400/55 text-emerald-200 font-extrabold text-xs rounded-xl shadow cursor-pointer transition-transform active:scale-95 flex items-center justify-center gap-1.5"
+          >
+            <span>🛒</span>
+            <span>Send Paint &amp; Supplies to Shopping List</span>
+          </button>
+        )}
 
         {/* Save Button */}
         <button

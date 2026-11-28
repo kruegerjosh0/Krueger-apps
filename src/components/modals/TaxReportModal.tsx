@@ -1,5 +1,12 @@
 import React, { useState } from 'react';
 import { Customer, ExpenseEntry, MileageEntry, SystemConstants } from '../../types';
+import {
+  computeSnapshotTotals,
+  getEstimateSnapshot,
+  getFinalBillSnapshot,
+  resolveJobScheduledDate,
+} from '../../utils/projectHelpers';
+import { IRS_SCHEDULE_C_CATEGORIES, normalizeIrsCategory } from '../../utils/toolsInterconnect';
 
 interface TaxReportModalProps {
   customers: Customer[];
@@ -20,27 +27,17 @@ export const TaxReportModal: React.FC<TaxReportModalProps> = ({
   const defaultMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const [selectedMonth, setSelectedMonth] = useState(defaultMonth);
 
-  // Compute month's revenue from completed/paid/active jobs
+  // Compute month's revenue from scheduled/completed jobs using canonical snapshot totals
   let grossRev = 0;
   const jobRows: { date: string; client: string; title: string; total: number; status: string }[] = [];
 
   customers.forEach((c) => {
     (c.jobs || []).forEach((j) => {
-      const jDate = j.schedDate || j.date;
+      const jDate = resolveJobScheduledDate(j, c) || j.date || '';
       if (jDate && jDate.startsWith(selectedMonth)) {
-        const repairRate = Math.round(j.repairRate || constants.repairRate);
-        let labor = 0;
-        (j.rooms || []).forEach((r) => (labor += Math.round(Number(r.r) || 0)));
-        let repH = 0;
-        (j.repairs || []).forEach((r) => (repH += parseFloat(String(r.h)) || 0));
-        const repCost = Math.round(repH * repairRate);
-
-        const dVal = parseFloat(String(j.disc)) || 0;
-        const dAmt = j.discType === 'PCT' ? Math.round(labor * (dVal / 100)) : Math.round(dVal);
-        const mats = j.matsIncluded ? 0 : Math.round(parseFloat(String(j.matVal)) || 0);
-        const sun = j.matsIncluded ? 0 : Math.round(parseFloat(String(j.sunVal)) || 0);
-
-        const total = Math.round(labor - dAmt + repCost + mats + sun);
+        const snap = getFinalBillSnapshot(j) || getEstimateSnapshot(j);
+        const totals = computeSnapshotTotals(snap);
+        const total = Math.round(totals.grossTotal || 0);
         grossRev += total;
         jobRows.push({
           date: jDate,
@@ -53,12 +50,20 @@ export const TaxReportModal: React.FC<TaxReportModalProps> = ({
     });
   });
 
-  // Expenses for the month
+  // Automatically pull ALL categorized expenses for the month & aggregate by IRS Schedule C category
   let totalExpenses = 0;
   const expRows: ExpenseEntry[] = [];
+  const categoryTotals: Record<string, number> = {};
+  IRS_SCHEDULE_C_CATEGORIES.forEach((cat) => {
+    categoryTotals[cat] = 0;
+  });
+
   expenses.forEach((e) => {
     if (e.date && e.date.startsWith(selectedMonth)) {
-      totalExpenses += Math.round(e.amount);
+      const amt = Math.round(e.amount || 0);
+      const normCat = normalizeIrsCategory(e.category);
+      totalExpenses += amt;
+      categoryTotals[normCat] = (categoryTotals[normCat] || 0) + amt;
       expRows.push(e);
     }
   });
@@ -66,13 +71,15 @@ export const TaxReportModal: React.FC<TaxReportModalProps> = ({
   const selectedYear = selectedMonth.slice(0, 4);
   const irsRate = constants.irsRate || 0.67;
 
-  // Mileage for the month & full tax year (auto-tracked in background)
+  // Automatically pull ALL logged mileage for the month & full tax year
   let totalMiles = 0;
   let yearTotalMiles = 0;
+  const monthMileageRows: MileageEntry[] = [];
   const yearMileageRows: MileageEntry[] = [];
   mileage.forEach((m) => {
     if (m.date && m.date.startsWith(selectedMonth)) {
       totalMiles += Number(m.miles) || 0;
+      monthMileageRows.push(m);
     }
     if (m.date && m.date.startsWith(selectedYear)) {
       yearTotalMiles += Number(m.miles) || 0;
@@ -81,17 +88,20 @@ export const TaxReportModal: React.FC<TaxReportModalProps> = ({
   });
 
   const milesDeduction = Math.round(totalMiles * irsRate);
-  const netOperatingProfit = grossRev - totalExpenses - milesDeduction;
+  const totalDeductions = totalExpenses + milesDeduction;
+  const netOperatingProfit = grossRev - totalDeductions;
 
   const exportCsv = () => {
-    let csv = `data:text/csv;charset=utf-8,Monthly Tax & Bookkeeping Report - ${selectedMonth}\n\nType,Date,Entity/Vendor,Details,Amount ($)\n`;
+    let csv = `data:text/csv;charset=utf-8,Monthly Tax & Bookkeeping Report - ${selectedMonth}\n\nType,Date,Entity/Vendor,IRS Category / Customer,Amount ($)\n`;
 
     jobRows.forEach((j) => {
       csv += `"REVENUE","${j.date}","${j.client.replace(/"/g, '""')}","${j.title.replace(/"/g, '""')} (${j.status})",${j.total}\n`;
     });
 
     expRows.forEach((e) => {
-      csv += `"EXPENSE","${e.date}","${e.vendor.replace(/"/g, '""')}","${e.category}",-${Math.round(e.amount)}\n`;
+      const cat = normalizeIrsCategory(e.category);
+      const custTag = e.customerName ? ` • ${e.customerName}` : '';
+      csv += `"EXPENSE","${e.date}","${e.vendor.replace(/"/g, '""')}","${cat}${custTag.replace(/"/g, '""')}",-${Math.round(e.amount)}\n`;
     });
 
     if (totalMiles > 0) {
@@ -123,7 +133,7 @@ export const TaxReportModal: React.FC<TaxReportModalProps> = ({
       lines.push(`"${m.date}","${veh}","${purp}",${mi.toFixed(1)},${irsRate.toFixed(2)},${ded}`);
     });
     lines.push(
-      `"TOTAL (${selectedYear})","","${sorted.length} auto-tracked trips",${yearTotalMiles.toFixed(1)},${irsRate.toFixed(2)},${(yearTotalMiles * irsRate).toFixed(2)}`
+      `"TOTAL (${selectedYear})","","${sorted.length} logged trips",${yearTotalMiles.toFixed(1)},${irsRate.toFixed(2)},${(yearTotalMiles * irsRate).toFixed(2)}`
     );
 
     const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
@@ -143,13 +153,16 @@ export const TaxReportModal: React.FC<TaxReportModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex flex-col p-3 sm:p-5 overflow-y-auto animate-in fade-in">
-      <div className="max-w-2xl w-full mx-auto bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 shadow-2xl space-y-4 my-auto">
+      <div
+        data-tax-report-modal="true"
+        className="max-w-2xl w-full mx-auto bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 shadow-2xl space-y-4 my-auto"
+      >
         <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
           <div>
             <span className="text-[10px] font-extrabold uppercase tracking-wide text-[var(--accent)]">
-              Tax & Bookkeeping
+              Tax & Bookkeeping • Auto-Synced Ledger
             </span>
-            <h2 className="text-base font-black text-[var(--text)]">Monthly Operating Report</h2>
+            <h2 className="text-base font-black text-[var(--text)]">Monthly Gross & IRS Deductions</h2>
           </div>
           <button
             type="button"
@@ -175,21 +188,63 @@ export const TaxReportModal: React.FC<TaxReportModalProps> = ({
         <div className="grid grid-cols-2 gap-2.5">
           <div className="bg-[var(--surface-subtle)] border-l-4 border-l-[var(--accent-tertiary)] p-3 rounded-xl border border-[var(--border)] shadow-sm">
             <span className="text-[9px] uppercase font-bold text-[var(--text-muted)]">Gross Revenue</span>
-            <div className="text-xl font-black text-[var(--accent-tertiary)] mt-0.5">${grossRev}</div>
+            <div className="text-xl font-black text-[var(--accent-tertiary)] mt-0.5">
+              ${grossRev.toLocaleString()}
+            </div>
           </div>
           <div className="bg-[var(--surface-subtle)] border-l-4 border-l-red-500 p-3 rounded-xl border border-[var(--border)] shadow-sm">
-            <span className="text-[9px] uppercase font-bold text-[var(--text-muted)]">Logged Expenses</span>
-            <div className="text-xl font-black text-red-500 mt-0.5">${totalExpenses}</div>
+            <span className="text-[9px] uppercase font-bold text-[var(--text-muted)]">
+              Categorized Expenses
+            </span>
+            <div data-tax-expenses-total="true" className="text-xl font-black text-red-500 mt-0.5">
+              ${totalExpenses.toLocaleString()}
+            </div>
           </div>
           <div className="bg-[var(--surface-subtle)] border-l-4 border-l-[var(--accent-secondary)] p-3 rounded-xl border border-[var(--border)] shadow-sm">
             <span className="text-[9px] uppercase font-bold text-[var(--text-muted)]">
-              IRS Mileage ({totalMiles.toFixed(1)} mi)
+              IRS Mileage ({totalMiles.toFixed(1)} mi @ ${irsRate.toFixed(2)})
             </span>
-            <div className="text-xl font-black text-[var(--accent-secondary)] mt-0.5">${milesDeduction}</div>
+            <div data-tax-mileage-deduction="true" className="text-xl font-black text-[var(--accent-secondary)] mt-0.5">
+              ${milesDeduction.toLocaleString()}
+            </div>
           </div>
           <div className="bg-[var(--surface-subtle)] border-l-4 border-l-[var(--accent)] p-3 rounded-xl border border-[var(--border)] shadow-sm">
             <span className="text-[9px] uppercase font-bold text-[var(--text-muted)]">Net Operating Profit</span>
-            <div className="text-xl font-black text-[var(--accent)] mt-0.5">${netOperatingProfit}</div>
+            <div className="text-xl font-black text-[var(--accent)] mt-0.5">
+              ${netOperatingProfit.toLocaleString()}
+            </div>
+          </div>
+        </div>
+
+        {/* IRS Schedule C Category Breakdown */}
+        <div
+          data-tax-schedule-c="true"
+          className="bg-[var(--bg)] border border-[var(--border)] rounded-xl p-3 space-y-2"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-black uppercase tracking-wider text-purple-300">
+              📑 IRS Schedule C Deduction Breakdown
+            </span>
+            <span className="text-[10px] font-black text-[var(--text)]">
+              Total Deductions: ${totalDeductions.toLocaleString()}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+            {IRS_SCHEDULE_C_CATEGORIES.map((cat) => (
+              <div
+                key={cat}
+                className="bg-[var(--surface)] border border-[var(--border)] rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10.5px]"
+              >
+                <span className="text-[var(--text-muted)] font-semibold truncate">{cat}</span>
+                <span className="font-black text-[var(--text)] shrink-0">
+                  ${(categoryTotals[cat] || 0).toLocaleString()}
+                </span>
+              </div>
+            ))}
+            <div className="bg-[var(--surface)] border border-sky-500/35 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10.5px]">
+              <span className="text-sky-300 font-semibold truncate">IRS Mileage</span>
+              <span className="font-black text-sky-200 shrink-0">${milesDeduction.toLocaleString()}</span>
+            </div>
           </div>
         </div>
 
@@ -214,7 +269,7 @@ export const TaxReportModal: React.FC<TaxReportModalProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-0.5 text-[11px] text-[var(--text-muted)]">
             <span>
-              Auto-tracked {selectedYear}:{' '}
+              Logged {selectedYear}:{' '}
               <strong className="text-[var(--text)]">{yearTotalMiles.toFixed(1)} mi</strong> (
               {yearMileageRows.length} trip{yearMileageRows.length === 1 ? '' : 's'})
             </span>
@@ -244,7 +299,7 @@ export const TaxReportModal: React.FC<TaxReportModalProps> = ({
                     <span className="font-bold text-[var(--text)]">{j.client}</span>
                     <span className="text-[10px] text-[var(--text-muted)] ml-2">({j.title})</span>
                   </div>
-                  <div className="font-black text-[var(--accent)]">${j.total}</div>
+                  <div className="font-black text-[var(--accent)]">${j.total.toLocaleString()}</div>
                 </div>
               ))}
               {jobRows.length === 0 && (
@@ -263,18 +318,57 @@ export const TaxReportModal: React.FC<TaxReportModalProps> = ({
               {expRows.map((e, idx) => (
                 <div
                   key={idx}
-                  className="bg-[var(--bg)] p-2 rounded-lg border border-[var(--border)] flex justify-between items-center"
+                  className="bg-[var(--bg)] p-2 rounded-lg border border-[var(--border)] flex justify-between items-center gap-2"
                 >
-                  <div>
+                  <div className="min-w-0">
                     <span className="font-bold text-[var(--text)]">{e.vendor}</span>
-                    <span className="text-[10px] text-[var(--text-muted)] ml-2">({e.category})</span>
+                    <span className="text-[10px] text-purple-300 ml-2">
+                      ({normalizeIrsCategory(e.category)})
+                    </span>
+                    {e.customerName && (
+                      <span className="text-[9.5px] text-emerald-300 ml-2 font-bold">
+                        📁 {e.customerName}
+                      </span>
+                    )}
                   </div>
-                  <div className="font-black text-red-500">-${Math.round(e.amount)}</div>
+                  <div className="font-black text-red-500 shrink-0">-${Math.round(e.amount)}</div>
                 </div>
               ))}
               {expRows.length === 0 && (
                 <div className="text-center py-3 text-xs text-[var(--text-muted)] bg-[var(--bg)] rounded-lg border border-[var(--border)]">
                   No expenses logged for this month.
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div>
+            <h4 className="text-xs font-bold text-sky-400 uppercase mb-1.5">
+              Logged IRS Mileage Trips ({monthMileageRows.length})
+            </h4>
+            <div className="space-y-1 text-xs" data-tax-mileage-list="true">
+              {monthMileageRows.map((m) => (
+                <div
+                  key={m.id}
+                  className="bg-[var(--bg)] p-2 rounded-lg border border-[var(--border)] flex justify-between items-center gap-2"
+                >
+                  <div className="min-w-0">
+                    <span className="font-bold text-[var(--text)] truncate block">{m.purpose}</span>
+                    <span className="text-[10px] text-[var(--text-muted)]">
+                      {m.date} • {m.vehicle}
+                    </span>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="font-black text-sky-300">{Number(m.miles).toFixed(1)} mi</div>
+                    <div className="text-[10px] text-[var(--text-muted)]">
+                      -${Math.round((Number(m.miles) || 0) * irsRate)}
+                    </div>
+                  </div>
+                </div>
+              ))}
+              {monthMileageRows.length === 0 && (
+                <div className="text-center py-3 text-xs text-[var(--text-muted)] bg-[var(--bg)] rounded-lg border border-[var(--border)]">
+                  No mileage trips logged for this month.
                 </div>
               )}
             </div>

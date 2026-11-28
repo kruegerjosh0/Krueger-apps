@@ -1,5 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Customer, FieldNote, JobProject, NoteFolder, ProjectDocMode } from '../../types';
+import {
+  Customer,
+  ExpenseEntry,
+  FieldNote,
+  JobProject,
+  MileageEntry,
+  NoteFolder,
+  ProjectDocMode,
+} from '../../types';
 import {
   signInWithGoogle,
   getAccessToken,
@@ -14,6 +22,7 @@ import {
   normalizePipelineStage,
   formatScheduledDate,
   resolveJobScheduledDate,
+  resolveEarliestCustomerScheduledDate,
   getEstimateSnapshot,
   getFinalBillSnapshot,
   computeSnapshotTotals,
@@ -35,11 +44,15 @@ import {
   inferDefaultFolderId,
   parseChecklistItems,
 } from '../../utils/noteHelpers';
+import { computeCustomerProfitSummary } from '../../utils/toolsInterconnect';
 
 interface FolderViewModalProps {
   customer: Customer;
   filedNotes?: FieldNote[];
   noteFolders?: NoteFolder[];
+  expenses?: ExpenseEntry[];
+  mileage?: MileageEntry[];
+  irsRate?: number;
   onClose: () => void;
   onUpdateCustomer: (updated: Customer) => void;
   onDeleteCustomer: (id: number) => void;
@@ -58,6 +71,9 @@ interface FolderViewModalProps {
   onScheduleEstimate: () => void;
   onShareBusinessCard?: () => void;
   onMarkCalendarSynced?: (customerId: number, syncedAt: number) => void;
+  onLogRoundTripMileage?: (customer: Customer) => void;
+  onLogCustomerExpense?: (customer: Customer) => void;
+  onSendJobToShoppingList?: (customer: Customer, job: JobProject) => void;
   onAddCustomerNote?: (customer: Customer) => void;
   onEditFiledNote?: (note: FieldNote) => void;
   onToggleFiledNoteChecklistItem?: (noteId: number, lineIndex: number) => void;
@@ -71,6 +87,9 @@ export const FolderViewModal: React.FC<FolderViewModalProps> = ({
   customer,
   filedNotes = [],
   noteFolders = [],
+  expenses = [],
+  mileage = [],
+  irsRate = 0.67,
   onClose,
   onUpdateCustomer,
   onDeleteCustomer,
@@ -82,6 +101,9 @@ export const FolderViewModal: React.FC<FolderViewModalProps> = ({
   onScheduleEstimate,
   onShareBusinessCard,
   onMarkCalendarSynced,
+  onLogRoundTripMileage,
+  onLogCustomerExpense,
+  onSendJobToShoppingList,
   onAddCustomerNote,
   onEditFiledNote,
   onToggleFiledNoteChecklistItem,
@@ -218,6 +240,36 @@ export const FolderViewModal: React.FC<FolderViewModalProps> = ({
     });
   }, [filedNotes]);
 
+  const profitSummary = useMemo(
+    () => computeCustomerProfitSummary(customer, expenses, mileage, irsRate),
+    [customer, expenses, mileage, irsRate]
+  );
+
+  const resolvedFolderSched = useMemo(
+    () => resolveEarliestCustomerScheduledDate(customer),
+    [customer]
+  );
+
+  const handleFolderSchedDateChange = (nextDate: string) => {
+    const clean = nextDate.trim();
+    const updatedJobs = (customer.jobs || []).map((j, idx) => {
+      if (resolvedFolderSched.job && j.id === resolvedFolderSched.job.id) {
+        return { ...j, schedDate: clean, scheduledDate: clean || undefined };
+      }
+      if (!resolvedFolderSched.job && idx === 0 && (customer.jobs || []).length === 1) {
+        return { ...j, schedDate: clean, scheduledDate: clean || undefined };
+      }
+      return j;
+    });
+    onUpdateCustomer({
+      ...customer,
+      schedDate: clean || undefined,
+      scheduledDate: clean || undefined,
+      jobs: updatedJobs,
+      lastActive: Date.now(),
+    });
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex flex-col p-2 sm:p-5 overflow-y-auto animate-in fade-in">
       <div className="max-w-2xl w-full mx-auto bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-3 sm:p-5 shadow-2xl space-y-3.5 my-auto">
@@ -320,22 +372,51 @@ export const FolderViewModal: React.FC<FolderViewModalProps> = ({
             </div>
           </div>
 
-          <div>
-            <label className="text-[9px] uppercase font-bold text-[var(--text-muted)] tracking-wider block mb-1">
-              Pipeline Stage Override
-            </label>
-            <select
-              autoComplete="off"
-              value={statusOverride}
-              onChange={(e) => saveProfileChanges('statusOverride', e.target.value)}
-              className="w-full bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] rounded-lg px-3 py-2 text-xs outline-none"
-            >
-              <option value="AUTO">Auto (Based on Projects)</option>
-              <option value="ACTIVE">Active</option>
-              <option value="SCHEDULED">Scheduled</option>
-              <option value="PENDING">Pending</option>
-              <option value="COMPLETED">Complete / Paid</option>
-            </select>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label className="text-[9px] uppercase font-bold text-[var(--text-muted)] tracking-wider block mb-1">
+                Pipeline Stage Override
+              </label>
+              <select
+                autoComplete="off"
+                value={statusOverride}
+                onChange={(e) => saveProfileChanges('statusOverride', e.target.value)}
+                className="w-full bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] rounded-lg px-3 py-2 text-xs outline-none"
+              >
+                <option value="AUTO">Auto (Based on Projects)</option>
+                <option value="ACTIVE">Active</option>
+                <option value="SCHEDULED">Scheduled</option>
+                <option value="PENDING">Pending</option>
+                <option value="COMPLETED">Complete / Paid</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="text-[9px] uppercase font-bold text-[var(--text-muted)] tracking-wider block mb-1">
+                Scheduled Start Date
+              </label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="date"
+                  autoComplete="off"
+                  data-folder-sched-date-input="true"
+                  value={resolvedFolderSched.schedDate}
+                  onChange={(e) => handleFolderSchedDateChange(e.target.value)}
+                  className="flex-1 min-w-0 bg-[var(--bg)] border border-[var(--border)] focus:border-sky-400 text-[var(--text)] rounded-lg px-2.5 py-2 text-xs outline-none"
+                />
+                {resolvedFolderSched.schedDate && (
+                  <button
+                    type="button"
+                    data-folder-ics-btn="true"
+                    onClick={() => handleSyncJobToCalendar(resolvedFolderSched.job)}
+                    title="Download one-tap .ics event for Phone Calendar"
+                    className="shrink-0 px-2.5 py-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/60 text-sky-200 text-[10px] font-black cursor-pointer transition-transform active:scale-95 whitespace-nowrap"
+                  >
+                    📅 Add to Phone Calendar (.ics)
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
         </div>
 
@@ -427,6 +508,82 @@ export const FolderViewModal: React.FC<FolderViewModalProps> = ({
               <span>Customer Record PDF</span>
             </button>
           )}
+        </div>
+
+        {/* Job Material Cost & Net Profit + One-Tap IRS Mileage Card */}
+        <div
+          data-customer-profit-card="true"
+          className="bg-[var(--bg)] border border-amber-400/35 rounded-xl p-3 space-y-2.5 shadow-sm"
+        >
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="text-[10.5px] font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+              <span>💰</span>
+              <span>Job Material Cost &amp; Net Profit</span>
+            </span>
+            {profitSummary.profitMarginPct !== null && (
+              <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-200">
+                {profitSummary.profitMarginPct}% Margin
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5 text-center">
+            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-lg p-2">
+              <span className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block">
+                Quoted / Billed
+              </span>
+              <span className="text-sm font-black text-[var(--text)]">
+                ${profitSummary.grossRevenue.toLocaleString()}
+              </span>
+            </div>
+            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-lg p-2">
+              <span className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block">
+                Receipts ({profitSummary.assignedExpenseCount})
+              </span>
+              <span data-customer-receipt-cost="true" className="text-sm font-black text-rose-400">
+                -${profitSummary.assignedExpensesTotal.toLocaleString()}
+              </span>
+            </div>
+            <div className="bg-[var(--surface)] border border-emerald-500/35 rounded-lg p-2">
+              <span className="text-[8.5px] uppercase font-bold text-emerald-300 block">
+                Est. Net Profit
+              </span>
+              <span data-customer-net-profit="true" className="text-sm font-black text-emerald-300">
+                ${profitSummary.netProfit.toLocaleString()}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            {onLogRoundTripMileage && (
+              <button
+                type="button"
+                data-log-rt-mileage-btn="true"
+                onClick={() => onLogRoundTripMileage(customer)}
+                className="py-2 px-2.5 bg-sky-600/20 hover:bg-sky-600/30 border border-sky-400/50 text-sky-200 font-extrabold text-[10.5px] rounded-lg cursor-pointer transition-transform active:scale-95 flex items-center justify-center gap-1.5"
+                title="Calculate round-trip miles from 2119 Barton Ave, West Bend, WI 53090 and log to Tax Report"
+              >
+                <span>🚗</span>
+                <span>
+                  Log Round-Trip IRS Mileage
+                  {profitSummary.customerMileageTotal > 0
+                    ? ` (${profitSummary.customerMileageTotal.toFixed(1)} mi logged)`
+                    : ''}
+                </span>
+              </button>
+            )}
+            {onLogCustomerExpense && (
+              <button
+                type="button"
+                data-folder-log-receipt-btn="true"
+                onClick={() => onLogCustomerExpense(customer)}
+                className="py-2 px-2.5 bg-purple-600/20 hover:bg-purple-600/30 border border-purple-400/50 text-purple-200 font-extrabold text-[10.5px] rounded-lg cursor-pointer transition-transform active:scale-95 flex items-center justify-center gap-1.5"
+              >
+                <span>🧾</span>
+                <span>Log Material / Supply Receipt</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Customer General Notes */}
@@ -920,7 +1077,19 @@ export const FolderViewModal: React.FC<FolderViewModalProps> = ({
                   </div>
 
                   {/* Clean Project Footer Row */}
-                  <div className="pt-0.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-0.5">
+                    {onSendJobToShoppingList && (
+                      <button
+                        type="button"
+                        data-folder-send-shopping-btn="true"
+                        onClick={() => onSendJobToShoppingList(customer, j)}
+                        className="w-full py-2 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-400/50 text-emerald-200 font-extrabold text-[10.5px] rounded-lg cursor-pointer transition-transform active:scale-95 flex items-center justify-center gap-1.5"
+                        title="Push paint products, sheens, colors, gallons & prep supplies to Shopping List grouped by store"
+                      >
+                        <span>🛒</span>
+                        <span>Send Paint &amp; Supplies to Shopping List</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => onDuplicateJob(j)}

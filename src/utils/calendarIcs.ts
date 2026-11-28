@@ -439,9 +439,57 @@ export async function exportSingleCustomerJobIcs(
   fileName: string;
 }> {
   const allCustEntries = collectScheduledCalendarEntries([customer]);
-  const chosenEntry = targetJob
+  let chosenEntry = targetJob
     ? allCustEntries.find((e) => e.job.id === targetJob.id)
     : allCustEntries[0];
+
+  if (!chosenEntry) {
+    const fallbackDate =
+      (targetJob && (targetJob.schedDate || targetJob.scheduledDate || targetJob.startDate)) ||
+      customer.schedDate ||
+      customer.scheduledDate ||
+      customer.startDate ||
+      '';
+    if (fallbackDate && fallbackDate.trim()) {
+      const syntheticJob: JobProject = targetJob
+        ? { ...targetJob, schedDate: fallbackDate.trim() }
+        : {
+            id: customer.id,
+            title: `${customer.name || 'Client'} Painting Project`,
+            date: fallbackDate.trim(),
+            status: 'SCHEDULED',
+            showLaborTotal: true,
+            showOverallTotal: false,
+            matsIncluded: false,
+            paintRate: '1.00',
+            repairRate: 75,
+            disc: 0,
+            discType: 'PCT',
+            discLabel: '',
+            matVal: 0,
+            sunVal: 0,
+            depo: 0,
+            payments: [],
+            prepScope: '',
+            scope: customer.notes || 'Scheduled painting project',
+            rooms: [],
+            repairs: [],
+            rtMiles: 0,
+            workDays: 1,
+            schedDate: fallbackDate.trim(),
+            schedEndDate: '',
+          };
+      const strictIso = normalizeToStrictIsoDate(fallbackDate.trim()) || fallbackDate.trim();
+      chosenEntry = {
+        customer,
+        job: { ...syntheticJob, schedDate: strictIso },
+        uid: `krueger-job-${customer.id}-${syntheticJob.id}@kruegerpaintingwi.com`,
+        sequence: customer.calendarSequence ?? 0,
+        sortMs: parseLocalDateMs(strictIso) ?? Date.now(),
+        syncStatus: getCustomerCalendarSyncStatus(customer),
+      };
+    }
+  }
 
   if (!chosenEntry) {
     return { exportedCount: 0, outcome: 'DOWNLOADED', fileName: '' };

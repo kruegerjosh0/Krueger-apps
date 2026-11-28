@@ -153,6 +153,8 @@ export interface FieldNote {
 export interface MileageEntry {
   id: number;
   projId?: number;
+  customerId?: number;
+  customerName?: string;
   date: string;
   vehicle: string;
   miles: number;
@@ -166,13 +168,37 @@ export interface ExpenseEntry {
   vendor: string;
   category: string;
   amount: number;
+  customerId?: number;
+  customerName?: string;
+  jobId?: number;
+  jobTitle?: string;
 }
+
+export type ShoppingStoreGroup = 'Sherwin-Williams' | 'Menards' | 'Other';
 
 export interface ShoppingItem {
   id: number;
   name: string;
   qty: string;
   checked: boolean;
+  store?: ShoppingStoreGroup;
+  customerName?: string;
+  jobTitle?: string;
+  details?: string;
+}
+
+export interface ColorArchiveEntry {
+  id: string;
+  color: string;
+  prod: string;
+  sheen: string;
+  formula?: string;
+  roomName: string;
+  customerId: number;
+  customerName: string;
+  jobId: number;
+  jobTitle: string;
+  completedDate: string;
 }
 
 export interface PriceBookItem {

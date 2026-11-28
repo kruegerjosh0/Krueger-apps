@@ -410,8 +410,11 @@ export function resolveEarliestCustomerScheduledDate(
  * (`customer.schedDate` / `customer.scheduledDate`) and child `jobs[]`
  * (`job.schedDate` / `job.scheduledDate`) whenever saved or edited.
  */
-export function syncCustomerScheduledDates(customer: Customer): Customer {
-  const custLevelDate = extractRecordScheduledDate(customer);
+export function syncCustomerScheduledDates(
+  customer: Customer,
+  opts?: { jobsAuthoritative?: boolean }
+): Customer {
+  const custLevelDate = opts?.jobsAuthoritative ? '' : extractRecordScheduledDate(customer);
 
   const syncedJobs = (customer.jobs || []).map((j) => {
     const jobDate = extractRecordScheduledDate(j);
@@ -423,14 +426,23 @@ export function syncCustomerScheduledDates(customer: Customer): Customer {
       };
     }
     // If a non-completed job is marked SCHEDULED with no date, inherit customer-level scheduled date if available
-    if (!isJobCompletedOrPaid(j.status) && normalizePipelineStage(j.status) === 'SCHEDULED' && custLevelDate) {
+    if (
+      !isJobCompletedOrPaid(j.status) &&
+      normalizePipelineStage(j.status) === 'SCHEDULED' &&
+      custLevelDate
+    ) {
       return {
         ...j,
         schedDate: custLevelDate,
         scheduledDate: custLevelDate,
       };
     }
-    return j;
+    return {
+      ...j,
+      schedDate: '',
+      scheduledDate: undefined,
+      startDate: undefined,
+    };
   });
 
   // Compute earliest valid scheduled date across non-completed jobs (or retain customer-level date if no jobs have one)
@@ -451,7 +463,7 @@ export function syncCustomerScheduledDates(customer: Customer): Customer {
     jobs: syncedJobs,
     ...(effectiveCustomerDate
       ? { schedDate: effectiveCustomerDate, scheduledDate: effectiveCustomerDate }
-      : { schedDate: undefined, scheduledDate: undefined }),
+      : { schedDate: undefined, scheduledDate: undefined, startDate: undefined }),
   };
 }
 

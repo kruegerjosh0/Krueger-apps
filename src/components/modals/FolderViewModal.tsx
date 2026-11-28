@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { Customer, JobProject, ProjectDocMode } from '../../types';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Customer, FieldNote, JobProject, NoteFolder, ProjectDocMode } from '../../types';
 import {
   signInWithGoogle,
   getAccessToken,
@@ -27,9 +27,19 @@ import {
   getCustomerCalendarSyncStatus,
   buildGoogleCalendarTemplateUrl,
 } from '../../utils/calendarIcs';
+import {
+  downloadNoteReminderIcs,
+  formatNoteDueLabel,
+  getChecklistProgress,
+  getNoteDueState,
+  inferDefaultFolderId,
+  parseChecklistItems,
+} from '../../utils/noteHelpers';
 
 interface FolderViewModalProps {
   customer: Customer;
+  filedNotes?: FieldNote[];
+  noteFolders?: NoteFolder[];
   onClose: () => void;
   onUpdateCustomer: (updated: Customer) => void;
   onDeleteCustomer: (id: number) => void;
@@ -48,11 +58,19 @@ interface FolderViewModalProps {
   onScheduleEstimate: () => void;
   onShareBusinessCard?: () => void;
   onMarkCalendarSynced?: (customerId: number, syncedAt: number) => void;
+  onAddCustomerNote?: (customer: Customer) => void;
+  onEditFiledNote?: (note: FieldNote) => void;
+  onToggleFiledNoteChecklistItem?: (noteId: number, lineIndex: number) => void;
+  onToggleFiledNoteComplete?: (noteId: number) => void;
+  onUnfileNoteFromCustomer?: (noteId: number) => void;
+  onDeleteFiledNote?: (noteId: number) => void;
   onToast: (msg: string) => void;
 }
 
 export const FolderViewModal: React.FC<FolderViewModalProps> = ({
   customer,
+  filedNotes = [],
+  noteFolders = [],
   onClose,
   onUpdateCustomer,
   onDeleteCustomer,
@@ -64,6 +82,12 @@ export const FolderViewModal: React.FC<FolderViewModalProps> = ({
   onScheduleEstimate,
   onShareBusinessCard,
   onMarkCalendarSynced,
+  onAddCustomerNote,
+  onEditFiledNote,
+  onToggleFiledNoteChecklistItem,
+  onToggleFiledNoteComplete,
+  onUnfileNoteFromCustomer,
+  onDeleteFiledNote,
   onToast,
 }) => {
   const normalizedOverride =
@@ -175,6 +199,24 @@ export const FolderViewModal: React.FC<FolderViewModalProps> = ({
   const calendarSyncStatus = getCustomerCalendarSyncStatus(customer);
   const mapUrl = `http://maps.google.com/?q=${encodeURIComponent(address || '')}`;
   const firstSavedDisplay = formatCustomerFirstSavedDate(customer.createdAt);
+
+  const noteFolderMap = useMemo(() => {
+    const map = new Map<string, NoteFolder>();
+    noteFolders.forEach((f) => map.set(f.id, f));
+    return map;
+  }, [noteFolders]);
+
+  const sortedFiledNotes = useMemo(() => {
+    return [...filedNotes].sort((a, b) => {
+      if (Boolean(a.completed) !== Boolean(b.completed)) {
+        return a.completed ? 1 : -1;
+      }
+      if (Boolean(a.pinned) !== Boolean(b.pinned)) {
+        return a.pinned ? -1 : 1;
+      }
+      return (b.id || 0) - (a.id || 0);
+    });
+  }, [filedNotes]);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex flex-col p-2 sm:p-5 overflow-y-auto animate-in fade-in">
@@ -399,6 +441,225 @@ export const FolderViewModal: React.FC<FolderViewModalProps> = ({
             placeholder="Gate codes, key locations, pet notes, special requests..."
             className="w-full bg-[var(--bg)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg p-2 text-xs outline-none"
           />
+        </div>
+
+        {/* Dedicated Internal SAVED NOTES Section */}
+        <div
+          data-customer-saved-notes="true"
+          className="bg-[var(--bg)] border border-emerald-500/30 rounded-xl p-3 space-y-2.5 shadow-sm"
+        >
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <h3 className="text-xs font-black uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
+                <span>📝</span>
+                <span>SAVED NOTES</span>
+              </h3>
+              <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-200">
+                {sortedFiledNotes.length}
+              </span>
+              <span className="text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--text-muted)]">
+                Internal Only
+              </span>
+            </div>
+
+            {onAddCustomerNote && (
+              <button
+                type="button"
+                data-folder-add-note-btn="true"
+                onClick={() => onAddCustomerNote(customer)}
+                className="bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-[10.5px] px-2.5 py-1.5 rounded-lg shadow cursor-pointer transition-transform active:scale-95 flex items-center gap-1"
+              >
+                <span>+</span>
+                <span>Add Note</span>
+              </button>
+            )}
+          </div>
+
+          {sortedFiledNotes.length === 0 ? (
+            <div className="text-center py-3.5 px-3 bg-[var(--surface)]/60 border border-dashed border-[var(--border)] rounded-lg text-[11px] text-[var(--text-muted)]">
+              No saved field notes filed to {name || 'this customer'} yet. Tap{' '}
+              <span className="font-bold text-emerald-300">+ Add Note</span> above or use{' '}
+              <span className="font-bold text-[var(--text)]">File to Customer Folder</span> in the
+              Notes tab.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {sortedFiledNotes.map((note) => {
+                const folderId = inferDefaultFolderId(note);
+                const folderObj = noteFolderMap.get(folderId);
+                const dueState = getNoteDueState(note);
+                const dueLabel = formatNoteDueLabel(note.dueAt);
+                const checklistItems = note.isChecklist ? parseChecklistItems(note.body) : [];
+                const checklistProgress = note.isChecklist
+                  ? getChecklistProgress(note.body)
+                  : { done: 0, total: 0 };
+
+                return (
+                  <div
+                    key={note.id}
+                    data-folder-saved-note-id={note.id}
+                    className={`bg-[var(--surface)] border rounded-xl p-2.5 space-y-1.5 transition-all ${
+                      note.completed
+                        ? 'border-emerald-500/30 opacity-75'
+                        : dueState === 'OVERDUE'
+                          ? 'border-red-500/60'
+                          : dueState === 'DUE_TODAY'
+                            ? 'border-amber-400/60'
+                            : 'border-[var(--border)]'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2 min-w-0">
+                        {onToggleFiledNoteComplete && (
+                          <input
+                            type="checkbox"
+                            checked={Boolean(note.completed)}
+                            onChange={() => onToggleFiledNoteComplete(note.id)}
+                            title={note.completed ? 'Mark as active' : 'Mark note done'}
+                            aria-label={`Mark "${note.title}" done`}
+                            className="w-4 h-4 mt-0.5 accent-emerald-500 cursor-pointer shrink-0"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex items-center flex-wrap gap-1.5">
+                            <span
+                              className={`text-xs font-extrabold ${
+                                note.completed
+                                  ? 'line-through text-[var(--text-muted)]'
+                                  : 'text-[var(--text)]'
+                              }`}
+                            >
+                              {note.pinned ? '📌 ' : ''}
+                              {note.title}
+                            </span>
+                            {folderObj && (
+                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[var(--bg)] border border-[var(--border)] text-[var(--text-muted)]">
+                                {folderObj.icon || '📂'} {folderObj.name}
+                              </span>
+                            )}
+                            {note.isChecklist && checklistProgress.total > 0 && (
+                              <span
+                                data-folder-checklist-progress="true"
+                                className={`text-[9px] font-black px-1.5 py-0.5 rounded border ${
+                                  checklistProgress.done === checklistProgress.total
+                                    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                                    : 'bg-sky-500/15 border-sky-400/40 text-sky-300'
+                                }`}
+                              >
+                                ☑️ {checklistProgress.done}/{checklistProgress.total} done
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-[var(--text-muted)] font-semibold mt-0.5 flex items-center flex-wrap gap-2">
+                            {note.date && <span>🕒 {note.date}</span>}
+                            {dueLabel && (
+                              <span
+                                className={`font-extrabold ${
+                                  dueState === 'OVERDUE'
+                                    ? 'text-red-300'
+                                    : dueState === 'DUE_TODAY'
+                                      ? 'text-amber-300'
+                                      : 'text-sky-300'
+                                }`}
+                              >
+                                ⏰ {dueState === 'OVERDUE' ? 'Overdue • ' : ''}
+                                {dueLabel}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Note Body or Interactive Checklist */}
+                    {note.isChecklist && checklistItems.length > 0 ? (
+                      <div
+                        className="space-y-1 pl-1 pt-0.5"
+                        data-folder-note-checklist="true"
+                      >
+                        {checklistItems.map((item) => (
+                          <label
+                            key={`${note.id}-folder-line-${item.lineIndex}`}
+                            className="flex items-start gap-2 bg-[var(--bg)]/80 border border-[var(--border)]/70 rounded-lg px-2 py-1 cursor-pointer hover:border-sky-400/50"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={item.checked}
+                              onChange={() =>
+                                onToggleFiledNoteChecklistItem?.(note.id, item.lineIndex)
+                              }
+                              className="w-3.5 h-3.5 mt-0.5 accent-sky-400 cursor-pointer shrink-0"
+                            />
+                            <span
+                              className={`text-[11px] leading-snug ${
+                                item.checked
+                                  ? 'line-through text-[var(--text-muted)]'
+                                  : 'text-[var(--text)]'
+                              }`}
+                            >
+                              {item.text}
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    ) : (
+                      note.body && (
+                        <p className="text-[11.5px] text-[var(--text-muted)] leading-relaxed whitespace-pre-wrap pl-1">
+                          {note.body}
+                        </p>
+                      )
+                    )}
+
+                    {/* Internal Note Action Row */}
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1 border-t border-[var(--border)]/50">
+                      {note.dueAt && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const ok = downloadNoteReminderIcs(note, folderObj?.name);
+                            if (ok) {
+                              onToast('🔔 Downloaded .ics alert for Phone Calendar / Alarm');
+                            }
+                          }}
+                          className="bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-200 text-[9.5px] font-black px-2 py-0.5 rounded-md cursor-pointer"
+                        >
+                          🔔 Alarm (.ics)
+                        </button>
+                      )}
+                      {onEditFiledNote && (
+                        <button
+                          type="button"
+                          onClick={() => onEditFiledNote(note)}
+                          className="bg-[var(--surface-subtle)] hover:bg-[var(--border)] border border-[var(--border)] text-[var(--text)] text-[9.5px] font-bold px-2 py-0.5 rounded-md cursor-pointer"
+                        >
+                          ✏️ Edit
+                        </button>
+                      )}
+                      {onUnfileNoteFromCustomer && (
+                        <button
+                          type="button"
+                          onClick={() => onUnfileNoteFromCustomer(note.id)}
+                          title="Remove from this customer folder (keeps note in Notes tab)"
+                          className="bg-[var(--bg)] hover:border-amber-400/60 border border-[var(--border)] text-[var(--text-muted)] hover:text-amber-200 text-[9.5px] font-bold px-2 py-0.5 rounded-md cursor-pointer"
+                        >
+                          Unfile
+                        </button>
+                      )}
+                      {onDeleteFiledNote && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteFiledNote(note.id)}
+                          className="bg-rose-500/80 hover:bg-rose-600 text-white text-[9.5px] font-bold px-2 py-0.5 rounded-md cursor-pointer"
+                        >
+                          Delete
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Project Estimates & Invoices List */}

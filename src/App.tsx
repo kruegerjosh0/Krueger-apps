@@ -1619,11 +1619,14 @@ export default function App() {
       updatedJobs.push(savedJob);
     }
 
-    const updatedCust: Customer = {
-      ...jobModalCustomer,
-      jobs: updatedJobs,
-      lastActive: Date.now(),
-    };
+    const updatedCust: Customer = syncCustomerScheduledDates(
+      {
+        ...jobModalCustomer,
+        jobs: updatedJobs,
+        lastActive: Date.now(),
+      },
+      { jobsAuthoritative: true }
+    );
 
     handleUpdateCustomer(updatedCust);
     setJobModalCustomer(null);
@@ -2184,28 +2187,23 @@ export default function App() {
     const target = customers.find((c) => c.id === customerId);
     if (!target) return;
 
-    // 1. Link note to customer
+    // Strictly internal filing into the Customer Folder's SAVED NOTES section (never emails/texts customer)
     const updatedNotes = notes.map((n) =>
       n.id === note.id ? { ...n, linkedCustomerId: target.id } : n
     );
     setNotes(updatedNotes);
     saveRecord('KMaster_Notes', updatedNotes);
 
-    // 2. Append note cleanly into Customer Folder's Site & Customer Notes if not already attached
-    const stamp = new Date().toLocaleDateString();
-    const headerTag = `[Field Note: ${note.title}]`;
-    const existingCustNotes = (target.notes || '').trim();
-    if (!existingCustNotes.includes(headerTag)) {
-      const entry = `${headerTag} (${stamp})${note.body ? `\n${note.body.trim()}` : ''}`;
-      const mergedCustNotes = existingCustNotes ? `${existingCustNotes}\n\n${entry}` : entry;
-      handleUpdateCustomer({
-        ...target,
-        notes: mergedCustNotes,
-        lastActive: Date.now(),
-      });
-    }
+    showToast(`📁 Filed note in ${target.name}'s folder`);
+  };
 
-    showToast(`✔ Attached note to ${target.name}'s folder`);
+  const handleUnlinkNoteFromCustomer = (noteId: number) => {
+    const updatedNotes = notes.map((n) =>
+      n.id === noteId ? { ...n, linkedCustomerId: undefined } : n
+    );
+    setNotes(updatedNotes);
+    saveRecord('KMaster_Notes', updatedNotes);
+    showToast('Removed note from Customer Folder');
   };
 
   const handleConvertNoteToNewCustomer = (note: FieldNote) => {
@@ -2217,7 +2215,7 @@ export default function App() {
       phone: extracted.phone,
       email: extracted.email,
       address: extracted.address,
-      notes: `[From Field Note: ${note.title}]\n${(note.body || '').trim()}`.trim(),
+      notes: '',
       statusOverride: 'AUTO',
       files: [],
       jobs: [],
@@ -2239,7 +2237,7 @@ export default function App() {
     saveRecord('KMaster_Notes', updatedNotes);
 
     setActiveFolderCustomer(newCust);
-    showToast(`✔ Created Customer Folder: ${newCust.name}`);
+    showToast(`📁 Created Customer Folder & filed note: ${newCust.name}`);
   };
 
   const handleTogglePinNote = (id: number) => {
@@ -2698,6 +2696,7 @@ export default function App() {
             onToggleChecklistMode={handleToggleChecklistMode}
             onToggleChecklistItem={handleToggleChecklistItem}
             onLinkNoteToCustomer={handleLinkNoteToCustomer}
+            onUnlinkNoteFromCustomer={handleUnlinkNoteFromCustomer}
             onConvertNoteToNewCustomer={handleConvertNoteToNewCustomer}
             onOpenCustomerFolder={(customerId) => {
               const target = customers.find((c) => c.id === customerId);
@@ -2758,6 +2757,8 @@ export default function App() {
         <FolderViewModal
           key={activeFolderCustomer.id}
           customer={activeFolderCustomer}
+          filedNotes={notes.filter((n) => n.linkedCustomerId === activeFolderCustomer.id)}
+          noteFolders={noteFolders}
           onClose={() => setActiveFolderCustomer(null)}
           onUpdateCustomer={handleUpdateCustomer}
           onDeleteCustomer={handleDeleteCustomer}
@@ -2776,6 +2777,36 @@ export default function App() {
           onScheduleEstimate={() => handleScheduleEstimate(activeFolderCustomer)}
           onShareBusinessCard={() => setShareBusinessCardOpen(true)}
           onMarkCalendarSynced={(cId, ts) => handleMarkCustomersCalendarSynced([cId], ts)}
+          onAddCustomerNote={(cust) => {
+            stopNoteDictation();
+            setEditingNote(null);
+            setNoteModalDefaultFolderId(noteFolders[0]?.id || 'job-estimate');
+            setNoteFormDueAt('');
+            setNoteFormBody('');
+            setNoteFormIsChecklist(false);
+            setNoteFormLinkedCustomerId(String(cust.id));
+            setNoteModalOpen(true);
+          }}
+          onEditFiledNote={(note) => {
+            stopNoteDictation();
+            setEditingNote(note);
+            setNoteModalDefaultFolderId(
+              note.folderId || noteFolders[0]?.id || 'job-estimate'
+            );
+            setNoteFormDueAt(note.dueAt || '');
+            setNoteFormBody(note.body || '');
+            setNoteFormIsChecklist(Boolean(note.isChecklist));
+            setNoteFormLinkedCustomerId(
+              typeof note.linkedCustomerId === 'number'
+                ? String(note.linkedCustomerId)
+                : String(activeFolderCustomer.id)
+            );
+            setNoteModalOpen(true);
+          }}
+          onToggleFiledNoteChecklistItem={handleToggleChecklistItem}
+          onToggleFiledNoteComplete={handleToggleCompleteNote}
+          onUnfileNoteFromCustomer={handleUnlinkNoteFromCustomer}
+          onDeleteFiledNote={handleDeleteNote}
           onToast={showToast}
         />
       )}
@@ -2805,9 +2836,9 @@ export default function App() {
         />
       )}
 
-      {/* Note Editor Modal */}
+      {/* Note Editor Modal (Overlay Stack Layer 2 — renders cleanly above FolderViewModal) */}
       {noteModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 animate-in fade-in">
+        <div className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 animate-in fade-in">
           <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl w-full max-w-md p-3.5 sm:p-5 shadow-2xl space-y-3 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-[var(--border)] pb-2.5">
               <h3 className="font-extrabold text-sm text-[var(--accent)]">
@@ -2831,7 +2862,7 @@ export default function App() {
             </div>
 
             <form
-              key={editingNote ? `edit-note-${editingNote.id}` : `new-note-${noteModalDefaultFolderId}`}
+              key={editingNote ? `edit-note-${editingNote.id}` : `new-note-${noteModalDefaultFolderId}-${noteFormLinkedCustomerId}`}
               onSubmit={(e) => {
                 e.preventDefault();
                 const form = e.target as HTMLFormElement;
@@ -2896,7 +2927,7 @@ export default function App() {
 
                 <div>
                   <label className="text-[9px] uppercase font-extrabold text-[var(--text-muted)] block mb-1">
-                    👤 Link Customer (Optional)
+                    📁 File to Customer Folder (Internal)
                   </label>
                   <select
                     name="noteLinkedCustomerId"

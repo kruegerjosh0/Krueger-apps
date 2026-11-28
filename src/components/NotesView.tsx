@@ -22,6 +22,7 @@ interface NotesViewProps {
   onToggleChecklistMode: (id: number) => void;
   onToggleChecklistItem: (noteId: number, lineIndex: number) => void;
   onLinkNoteToCustomer: (note: FieldNote, customerId: number) => void;
+  onUnlinkNoteFromCustomer: (noteId: number) => void;
   onConvertNoteToNewCustomer: (note: FieldNote) => void;
   onOpenCustomerFolder: (customerId: number) => void;
   onDeleteNote: (id: number) => void;
@@ -45,6 +46,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   onToggleChecklistMode,
   onToggleChecklistItem,
   onLinkNoteToCustomer,
+  onUnlinkNoteFromCustomer,
   onConvertNoteToNewCustomer,
   onOpenCustomerFolder,
   onDeleteNote,
@@ -628,17 +630,20 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 )
               )}
 
-              {/* Link / Send to Customer Dropdown Bar */}
+              {/* Internal File to Customer Folder Dropdown Bar */}
               <div className="mt-2.5 flex items-center gap-1.5">
                 <select
                   data-link-customer-select="true"
-                  aria-label="Link or send note to customer"
+                  data-file-customer-select="true"
+                  aria-label="File note to customer folder (internal)"
                   value=""
                   onChange={(e) => {
                     const val = e.target.value;
                     if (!val) return;
                     if (val === '__NEW_CUSTOMER__') {
                       onConvertNoteToNewCustomer(note);
+                    } else if (val === '__UNFILE__') {
+                      onUnlinkNoteFromCustomer(note.id);
                     } else {
                       const custId = Number(val);
                       if (Number.isFinite(custId)) {
@@ -650,15 +655,18 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 >
                   <option value="">
                     {linkedCustomer
-                      ? `👤 Linked: ${linkedCustomer.name} (Change / Send…)`
-                      : '👤 Link / Send to Customer…'}
+                      ? `📁 Filed in: ${linkedCustomer.name} (Move / Change…)`
+                      : '📁 File to Customer Folder…'}
                   </option>
+                  {linkedCustomer && (
+                    <option value="__UNFILE__">✖ Remove from Customer Folder</option>
+                  )}
                   <option value="__NEW_CUSTOMER__">
                     ➕ Create New Customer Folder from Note
                   </option>
                   {sortedCustomersForDropdown.map((c) => (
                     <option key={c.id} value={String(c.id)}>
-                      📁 Attach to {c.name}
+                      📁 File in {c.name}
                     </option>
                   ))}
                 </select>

@@ -1,16 +1,24 @@
 import React, { useState } from 'react';
 import { PrintSettings, SystemConstants } from '../../types';
 import { CloudSyncAccountCard, CloudSyncAccountProps } from '../CloudSyncAccountCard';
+import {
+  ACCENT_SWATCHES,
+  AccentStyleMode,
+  BaseThemeMode,
+} from '../../utils/themeHelpers';
 
 interface SettingsModalProps {
   settings: PrintSettings;
   constants: SystemConstants;
-  baseTheme: 'dark' | 'light';
+  baseTheme: BaseThemeMode;
+  accentColor: string;
+  accentStyle: AccentStyleMode;
   customLogo?: string | null;
   onUpdateSettings: (settings: PrintSettings) => void;
   onUpdateConstants: (constants: SystemConstants) => void;
-  onUpdateTheme: (theme: 'dark' | 'light') => void;
+  onUpdateTheme: (theme: BaseThemeMode) => void;
   onPickAccent: (hex: string) => void;
+  onUpdateAccentStyle: (style: AccentStyleMode) => void;
   onUploadLogo: (file: File) => void;
   onRemoveLogo?: () => void;
   onClose: () => void;
@@ -23,11 +31,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   constants,
   baseTheme,
+  accentColor,
+  accentStyle,
   customLogo,
   onUpdateSettings,
   onUpdateConstants,
   onUpdateTheme,
   onPickAccent,
+  onUpdateAccentStyle,
   onUploadLogo,
   onRemoveLogo,
   onClose,
@@ -67,28 +78,73 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     onClose();
   };
 
-  const paletteColors = [
-    { hex: '#bf5af2', name: 'Krueger Purple' },
-    { hex: '#f1c40f', name: 'Contractor Gold' },
-    { hex: '#0a84ff', name: 'Electric Blue' },
-    { hex: '#30d158', name: 'Emerald Green' },
-    { hex: '#ff9f0a', name: 'Safety Orange' },
-    { hex: '#ff453a', name: 'Vibrant Red' },
-    { hex: '#38bdf8', name: 'Sky Cyan' },
-    { hex: '#ec4899', name: 'Neon Pink' },
-    { hex: '#84cc16', name: 'Lime Green' },
-    { hex: '#6366f1', name: 'Indigo' },
+  const activeSwatch =
+    ACCENT_SWATCHES.find((s) => s.hex.toLowerCase() === (accentColor || '').toLowerCase()) || null;
+
+  const baseThemeOptions: Array<{
+    id: BaseThemeMode;
+    label: string;
+    sub: string;
+    previewBg: string;
+    previewText: string;
+  }> = [
+    {
+      id: 'dark',
+      label: 'Dark Slate',
+      sub: 'Crisp slate dark',
+      previewBg: '#0b0f17',
+      previewText: '#f8fafc',
+    },
+    {
+      id: 'oled',
+      label: 'OLED True Black',
+      sub: 'Pure #000000 black',
+      previewBg: '#000000',
+      previewText: '#ffffff',
+    },
+    {
+      id: 'light',
+      label: 'Daylight Light',
+      sub: 'High-contrast white',
+      previewBg: '#ffffff',
+      previewText: '#0f172a',
+    },
+  ];
+
+  const accentStyleOptions: Array<{
+    id: AccentStyleMode;
+    label: string;
+    desc: string;
+  }> = [
+    {
+      id: 'minimal',
+      label: 'Minimal',
+      desc: 'Accent on buttons, toggles & active nav only',
+    },
+    {
+      id: 'bold',
+      label: 'Bold Trim',
+      desc: 'Adds accent trim to header, pinned cards, Tools & section headers',
+    },
+    {
+      id: 'glow',
+      label: 'Glow Trim',
+      desc: 'Bold Trim + subtle accent glow on active buttons, nav pills & header',
+    },
   ];
 
   return (
     <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex flex-col p-3 sm:p-5 overflow-y-auto animate-in fade-in">
-      <div className="max-w-2xl w-full mx-auto bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 shadow-2xl space-y-4 my-auto">
+      <div
+        data-settings-modal="true"
+        className="max-w-2xl w-full mx-auto bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 shadow-2xl space-y-4 my-auto"
+      >
         <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
           <div>
             <span className="text-[10px] font-extrabold uppercase tracking-wide text-[var(--accent)]">
-              Configuration & Branding
+              Configuration &amp; Branding
             </span>
-            <h2 className="text-base font-black text-[var(--text)]">Business Settings & Visual Themes</h2>
+            <h2 className="text-base font-black text-[var(--text)]">Business Settings &amp; Visual Themes</h2>
           </div>
           <button
             type="button"
@@ -102,54 +158,128 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* Cloud Sync Account */}
         {cloudSync && <CloudSyncAccountCard {...cloudSync} />}
 
-        {/* Base Theme */}
-        <div className="bg-[var(--surface-subtle)] p-3.5 rounded-xl border border-[var(--border)] space-y-2">
-          <span className="text-[10px] font-bold text-[var(--accent)] uppercase block">
-            🌓 Base Background Theme
-          </span>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => onUpdateTheme('dark')}
-              className={`py-2 px-3 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
-                baseTheme === 'dark'
-                  ? 'bg-black text-white border-[var(--accent)] shadow'
-                  : 'bg-black/60 text-gray-400 border-[var(--border)]'
-              }`}
-            >
-              ⬛ Dark Mode (Black)
-            </button>
-            <button
-              type="button"
-              onClick={() => onUpdateTheme('light')}
-              className={`py-2 px-3 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
-                baseTheme === 'light'
-                  ? 'bg-white text-black border-[var(--accent)] shadow'
-                  : 'bg-white/70 text-gray-600 border-[var(--border)]'
-              }`}
-            >
-              ⬜ Light Mode (Clean White)
-            </button>
+        {/* Base Surface Theme (Dark Slate | OLED True Black | Daylight Light) */}
+        <div className="bg-[var(--surface-subtle)] p-3.5 rounded-xl border border-[var(--border)] space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-bold text-[var(--accent)] uppercase">
+              🌓 Base Surface Theme
+            </span>
+            <span className="text-[9.5px] font-semibold text-[var(--text-muted)]">
+              PDFs stay strictly Black &amp; Yellow
+            </span>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            {baseThemeOptions.map((opt) => {
+              const active = baseTheme === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-base-theme-btn={opt.id}
+                  onClick={() => onUpdateTheme(opt.id)}
+                  style={{
+                    backgroundColor: opt.previewBg,
+                    color: opt.previewText,
+                  }}
+                  className={`py-2.5 px-2 rounded-xl text-center border-2 transition-all cursor-pointer active:scale-95 ${
+                    active
+                      ? 'border-[var(--accent)] shadow-md ring-2 ring-[var(--accent-soft)]'
+                      : 'border-[var(--border)] opacity-75 hover:opacity-100'
+                  }`}
+                >
+                  <span className="text-[11px] font-black block leading-tight">{opt.label}</span>
+                  <span className="text-[9px] opacity-75 block mt-0.5">{opt.sub}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* Multi-Color Accent Mixer */}
-        <div className="bg-[var(--surface-subtle)] p-3.5 rounded-xl border border-[var(--border)] space-y-2">
-          <span className="text-[10px] font-bold text-[var(--accent)] uppercase block">
-            🎨 Multi-Color Accent Mixer (Tap to Assign Primary / Secondary)
-          </span>
-          <div className="grid grid-cols-5 gap-2">
-            {paletteColors.map((c) => (
-              <button
-                key={c.hex}
-                type="button"
-                onClick={() => onPickAccent(c.hex)}
-                style={{ backgroundColor: c.hex }}
-                className="h-9 rounded-lg border-2 border-[var(--border)] cursor-pointer hover:scale-105 active:scale-95 transition-transform"
-                title={c.name}
-              />
-            ))}
+        {/* Expanded Accent Color Swatches */}
+        <div className="bg-[var(--surface-subtle)] p-3.5 rounded-xl border border-[var(--border)] space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-bold text-[var(--accent)] uppercase">
+              🎨 Accent Color
+            </span>
+            <span
+              data-active-accent-name="true"
+              className="text-[10px] font-black px-2 py-0.5 rounded-full krueger-chip-active border"
+            >
+              {activeSwatch ? activeSwatch.name : accentColor}
+            </span>
           </div>
+          <div className="grid grid-cols-5 gap-2">
+            {ACCENT_SWATCHES.map((c) => {
+              const isSelected = c.hex.toLowerCase() === (accentColor || '').toLowerCase();
+              return (
+                <button
+                  key={c.hex}
+                  type="button"
+                  data-accent-swatch={c.hex}
+                  onClick={() => onPickAccent(c.hex)}
+                  className={`group flex flex-col items-center gap-1 p-1.5 rounded-xl border transition-all cursor-pointer active:scale-95 ${
+                    isSelected
+                      ? 'bg-[var(--bg)] border-[var(--accent)] shadow-sm'
+                      : 'bg-[var(--bg)]/60 border-[var(--border)] hover:border-[var(--accent)]'
+                  }`}
+                  title={c.name}
+                >
+                  <span
+                    style={{ backgroundColor: c.hex }}
+                    className={`w-full h-6 rounded-lg flex items-center justify-center text-[11px] font-black shadow-inner ${
+                      isSelected ? 'ring-2 ring-white/80' : ''
+                    }`}
+                  >
+                    {isSelected ? (
+                      <span style={{ color: c.hex === '#f1c40f' || c.hex === '#38bdf8' ? '#111111' : '#ffffff' }}>
+                        ✓
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="text-[9px] font-bold text-[var(--text)] truncate max-w-full">
+                    {c.shortLabel}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Accent Intensity / Style (Minimal | Bold Trim | Glow Trim) */}
+        <div className="bg-[var(--surface-subtle)] p-3.5 rounded-xl border border-[var(--border)] space-y-2.5">
+          <span className="text-[10px] font-bold text-[var(--accent)] uppercase block">
+            ✨ Accent Intensity / Style
+          </span>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {accentStyleOptions.map((opt) => {
+              const active = accentStyle === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-accent-style-btn={opt.id}
+                  onClick={() => onUpdateAccentStyle(opt.id)}
+                  className={`p-2.5 rounded-xl text-left border transition-all cursor-pointer active:scale-95 ${
+                    active
+                      ? 'krueger-chip-active shadow-sm'
+                      : 'bg-[var(--bg)] border-[var(--border)] text-[var(--text)] hover:border-[var(--accent)]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-xs font-black">{opt.label}</span>
+                    {active && <span className="text-[10px] font-black">✓</span>}
+                  </div>
+                  <p className="text-[9.5px] text-[var(--text-muted)] leading-snug mt-0.5">
+                    {opt.desc}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[10px] text-[var(--text-muted)] leading-snug">
+            All generated PDFs (Estimates, Final Bills, Blank Letterhead, and Tax Reports) remain
+            hardcoded to official Krueger Painting <strong className="text-[var(--text)]">Black &amp; Yellow</strong>.
+          </p>
         </div>
 
         {/* Fundamental Constants */}

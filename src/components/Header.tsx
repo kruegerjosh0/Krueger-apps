@@ -31,16 +31,27 @@ export const Header: React.FC<HeaderProps> = ({
   hasUnsyncedChanges = false,
   lastSyncLabel = null,
   onManualSync,
+  onNavigateTab,
   onOpenAccountModal,
 }) => {
   const isSyncing = cloudSyncState === 'syncing';
 
   return (
-    <header className="sticky top-0 z-40 bg-[var(--surface)] backdrop-blur-md border-b-2 border-[var(--accent)] px-2 sm:px-4 py-2 sm:py-2.5 shadow-lg w-full max-w-full overflow-hidden">
+    <header
+      data-app-header="true"
+      className="krueger-header-bar sticky top-0 z-40 bg-[var(--surface)]/95 backdrop-blur-md px-2 sm:px-4 py-2 sm:py-2.5 shadow-lg w-full max-w-full overflow-hidden"
+    >
       <div className="max-w-4xl mx-auto flex items-center justify-between gap-1.5 sm:gap-3">
-        {/* Left: Logo & Brand */}
+        {/* Left: Logo Button & Brand */}
         <div className="flex items-center gap-2 min-w-0 flex-1">
-          <div className="w-8 h-8 sm:w-10 sm:h-10 shrink-0 rounded-full border-2 border-[var(--accent)] bg-[var(--surface-subtle)] flex items-center justify-center shadow-md p-0.5">
+          <button
+            type="button"
+            data-header-logo-btn="true"
+            onClick={() => onNavigateTab('dash')}
+            title="Krueger Painting Home"
+            aria-label="Krueger Painting Home"
+            className="krueger-logo-ring w-8 h-8 sm:w-10 sm:h-10 shrink-0 rounded-full bg-[var(--surface-subtle)] flex items-center justify-center shadow-md p-0.5 cursor-pointer active:scale-95"
+          >
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300" className="w-full h-full">
               <circle cx="150" cy="150" r="142" fill="#121318" />
               <circle cx="150" cy="150" r="136" fill="#f4c430" />
@@ -66,7 +77,7 @@ export const Header: React.FC<HeaderProps> = ({
                 <path d="M-14,12 L-2,12 L-5,0 L-11,0 Z" fill="#231709" />
               </g>
             </svg>
-          </div>
+          </button>
 
           <div className="min-w-0 truncate">
             <h1 className="text-xs sm:text-sm font-extrabold uppercase tracking-wide text-[var(--accent)] leading-tight truncate">

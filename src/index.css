@@ -1,17 +1,43 @@
 @import "tailwindcss";
 
 :root {
-  --accent: #bf5af2;
+  --accent: #f1c40f;
+  --accent-rgb: 241, 196, 15;
+  --accent-soft: rgba(241, 196, 15, 0.16);
+  --accent-border: rgba(241, 196, 15, 0.52);
+  --accent-glow: rgba(241, 196, 15, 0.38);
+  --accent-contrast: #111111;
   --accent-secondary: #0a84ff;
   --accent-tertiary: #30d158;
-  --bg: #07080a;
-  --surface: #121318;
-  --surface-subtle: #1c1d25;
-  --border: #2a2c38;
+
+  /* Default: Dark Slate */
+  --bg: #0b0f17;
+  --surface: #131926;
+  --surface-subtle: #1c2434;
+  --border: #2a3447;
   --text: #f8fafc;
   --text-muted: #94a3b8;
 }
 
+body.theme-dark {
+  --bg: #0b0f17;
+  --surface: #131926;
+  --surface-subtle: #1c2434;
+  --border: #2a3447;
+  --text: #f8fafc;
+  --text-muted: #94a3b8;
+}
+
+body.theme-oled {
+  --bg: #000000;
+  --surface: #090a0d;
+  --surface-subtle: #13151b;
+  --border: #232632;
+  --text: #ffffff;
+  --text-muted: #94a3b8;
+}
+
+body.theme-light,
 body.light-mode {
   --bg: #f8fafc;
   --surface: #ffffff;
@@ -40,6 +66,193 @@ body {
   -webkit-tap-highlight-color: transparent;
   letter-spacing: -0.01em;
   transition: background-color 0.2s, color 0.2s;
+}
+
+/* Global Form Control Accent Routing (Inputs, Checkboxes, Radios, Toggle Switches) */
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--accent);
+}
+
+input:not([type="checkbox"]):not([type="radio"]):focus,
+select:focus,
+textarea:focus {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+/* ==========================================================================
+   STRATEGIC ACCENT TRIM SYSTEM (Minimal | Bold Trim | Glow Trim)
+   ========================================================================== */
+
+/* 1. Top Header Bar & Logo Ring */
+.krueger-header-bar {
+  border-top: 2px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+body.accent-bold .krueger-header-bar,
+body.accent-glow .krueger-header-bar {
+  border-top-color: var(--accent);
+  border-bottom: 2px solid var(--accent-border);
+}
+
+body.accent-glow .krueger-header-bar {
+  box-shadow: 0 4px 22px -6px var(--accent-glow);
+}
+
+.krueger-logo-ring {
+  border: 2px solid var(--border);
+  transition: border-color 0.2s, box-shadow 0.2s, transform 0.15s;
+}
+
+body.accent-bold .krueger-logo-ring,
+body.accent-glow .krueger-logo-ring {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+body.accent-glow .krueger-logo-ring {
+  box-shadow: 0 0 0 2px var(--accent-soft), 0 0 14px var(--accent-glow);
+}
+
+/* 2. Bottom Navigation Active Tab (Applies in ALL Accent Styles) */
+.krueger-nav-indicator {
+  background-color: var(--accent);
+}
+
+body.accent-glow .krueger-nav-indicator {
+  box-shadow: 0 0 10px var(--accent-glow);
+}
+
+.krueger-nav-active-pill {
+  background-color: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+  transition: background-color 0.2s, border-color 0.2s, box-shadow 0.2s;
+}
+
+body.accent-glow .krueger-nav-active-pill {
+  box-shadow: 0 0 14px -2px var(--accent-glow);
+}
+
+/* 3. Strategic Section Cards, Headers & Dividers */
+.krueger-section-card {
+  border: 1px solid var(--border);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+body.accent-bold .krueger-section-card,
+body.accent-glow .krueger-section-card {
+  border-color: var(--accent-border);
+}
+
+body.accent-glow .krueger-section-card {
+  box-shadow: 0 0 18px -8px var(--accent-glow);
+}
+
+.krueger-section-icon {
+  background-color: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  transition: all 0.2s;
+}
+
+body.accent-bold .krueger-section-icon,
+body.accent-glow .krueger-section-icon {
+  background-color: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.krueger-section-divider {
+  border-bottom: 1px solid var(--border);
+}
+
+body.accent-bold .krueger-section-divider,
+body.accent-glow .krueger-section-divider {
+  border-bottom-color: var(--accent-border);
+}
+
+.krueger-section-bar {
+  background-color: var(--accent);
+}
+
+body.accent-minimal .krueger-section-bar {
+  background-color: var(--text-muted);
+}
+
+/* 4. Pinned Customer Cards */
+.krueger-pinned-card {
+  border-color: var(--border);
+  transition: border-color 0.2s, background-color 0.2s, box-shadow 0.2s;
+}
+
+body.accent-bold .krueger-pinned-card,
+body.accent-glow .krueger-pinned-card {
+  border-color: var(--accent-border);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+body.accent-glow .krueger-pinned-card {
+  box-shadow: inset 3px 0 0 var(--accent), 0 0 14px -6px var(--accent-glow);
+}
+
+/* 5. Selected Folder / Filter Chips & Active Controls */
+.krueger-chip-active {
+  background-color: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+body.accent-glow .krueger-chip-active {
+  box-shadow: 0 0 12px -3px var(--accent-glow);
+}
+
+.krueger-accent-btn {
+  background-color: var(--accent);
+  color: var(--accent-contrast);
+  transition: opacity 0.15s, box-shadow 0.2s, transform 0.15s;
+}
+
+body.accent-glow .krueger-accent-btn {
+  box-shadow: 0 0 16px -2px var(--accent-glow);
+}
+
+/* 6. Tools Grid Tiles & Icons */
+.krueger-tool-tile {
+  border-color: var(--border);
+  transition: border-color 0.2s, box-shadow 0.2s, transform 0.15s;
+}
+
+.krueger-tool-tile:hover {
+  border-color: var(--accent);
+}
+
+body.accent-bold .krueger-tool-tile,
+body.accent-glow .krueger-tool-tile {
+  border-color: var(--accent-border);
+}
+
+body.accent-glow .krueger-tool-tile:hover {
+  box-shadow: 0 0 18px -4px var(--accent-glow);
+}
+
+.krueger-tool-icon {
+  background-color: var(--surface-subtle);
+  border: 1px solid var(--border);
+  transition: all 0.2s;
+}
+
+body.accent-bold .krueger-tool-icon,
+body.accent-glow .krueger-tool-icon {
+  background-color: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+body.accent-glow .krueger-tool-tile:hover .krueger-tool-icon {
+  box-shadow: 0 0 12px var(--accent-glow);
 }
 
 /* Custom scrollbars */
@@ -116,4 +329,27 @@ body {
   pointer-events: none;
 }
 
-
+/* Official Print / PDF Override: Always Strictly Krueger Painting Black & Yellow */
+@media print {
+  :root,
+  body,
+  body.theme-dark,
+  body.theme-oled,
+  body.theme-light,
+  body.light-mode {
+    --accent: #f1c40f !important;
+    --accent-rgb: 241, 196, 15 !important;
+    --accent-soft: rgba(241, 196, 15, 0.14) !important;
+    --accent-border: #f1c40f !important;
+    --accent-glow: transparent !important;
+    --accent-contrast: #111111 !important;
+    --accent-secondary: #111111 !important;
+    --accent-tertiary: #111111 !important;
+    --bg: #ffffff !important;
+    --surface: #ffffff !important;
+    --surface-subtle: #f8fafc !important;
+    --border: #111111 !important;
+    --text: #111111 !important;
+    --text-muted: #475569 !important;
+  }
+}

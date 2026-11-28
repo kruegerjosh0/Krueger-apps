@@ -333,7 +333,7 @@ export interface WorkspaceStateSnapshot {
   terms: PrintSettings;
   constants: SystemConstants;
   customLogo?: string | null;
-  baseTheme?: 'dark' | 'light';
+  baseTheme?: 'dark' | 'oled' | 'light';
   accent1?: string;
   accent2?: string;
   accent3?: string;
@@ -345,7 +345,7 @@ export interface FullBackupSettingsSection {
   repairRate: number;
   irsRate: number;
   paintCostPerGal: number;
-  baseTheme: 'dark' | 'light';
+  baseTheme: 'dark' | 'oled' | 'light';
   accent1: string;
   accent2: string;
   accent3: string;
@@ -385,7 +385,7 @@ export interface NormalizedRestorePayload {
   constants?: SystemConstants;
   customLogo?: string | null;
   hasCustomLogo?: boolean;
-  baseTheme?: 'dark' | 'light';
+  baseTheme?: 'dark' | 'oled' | 'light';
   accent1?: string;
   accent2?: string;
   accent3?: string;
@@ -557,7 +557,7 @@ export function parseBackupJson(parsed: unknown): NormalizedRestorePayload | nul
 
   // Theme, accents, logo, weather location
   const themeCandidate = sObj?.baseTheme ?? src.baseTheme;
-  if (themeCandidate === 'dark' || themeCandidate === 'light') {
+  if (themeCandidate === 'dark' || themeCandidate === 'oled' || themeCandidate === 'light') {
     result.baseTheme = themeCandidate;
   }
   if (typeof (sObj?.accent1 ?? src.accent1) === 'string') result.accent1 = sObj?.accent1 ?? src.accent1;

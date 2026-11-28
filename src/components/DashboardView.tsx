@@ -271,7 +271,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return (
       <div
         key={`${keyPrefix}-${c.id}`}
-        className="bg-[var(--bg)] border border-[var(--border)] rounded-lg p-3 hover:border-[#f1c40f] transition-all"
+        data-pinned-customer-card={c.isPinned ? 'true' : 'false'}
+        className={`bg-[var(--bg)] border rounded-lg p-3 hover:border-[var(--accent)] transition-all ${
+          c.isPinned ? 'krueger-pinned-card' : 'border-[var(--border)]'
+        }`}
       >
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
           <div
@@ -279,7 +282,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             className="flex-1 cursor-pointer hover:opacity-85 transition-opacity min-w-0"
           >
             <div className="font-extrabold text-xs text-[var(--text)] flex items-center gap-1.5">
-              {c.isPinned && <span className="text-[#f1c40f]" title="Pinned Priority">★</span>}
+              {c.isPinned && <span className="text-[var(--accent)]" title="Pinned Priority">★</span>}
               <span className="truncate">{c.name}</span>
             </div>
             <div className="text-[11px] text-[var(--text-muted)] line-clamp-1">
@@ -294,8 +297,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               aria-label={c.isPinned ? 'Unpin customer' : 'Pin customer to top'}
               className={`text-[9.5px] font-extrabold px-2 py-0.5 rounded border transition-all cursor-pointer active:scale-95 ${
                 c.isPinned
-                  ? 'bg-[#f1c40f] text-[#231709] border-[#f1c40f] shadow-xs'
-                  : 'bg-transparent text-[var(--text-muted)] border-[var(--border)] hover:border-[#f1c40f] hover:text-[#f1c40f]'
+                  ? 'krueger-chip-active shadow-xs'
+                  : 'bg-transparent text-[var(--text-muted)] border-[var(--border)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
               }`}
             >
               {c.isPinned ? '★ Pinned' : '☆ Pin'}
@@ -751,12 +754,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* Scheduled Jobs Quick List — Strictly Chronological with Exact Dates */}
       <div
         data-scheduled-quick-list="true"
-        className="mt-4 bg-[var(--surface)] border border-[#0a84ff]/40 rounded-xl p-3.5 shadow-sm"
+        className="krueger-section-card mt-4 bg-[var(--surface)] rounded-xl p-3.5 shadow-sm"
       >
-        <div className="flex items-center justify-between gap-2 mb-2.5">
+        <div className="krueger-section-divider pb-2 mb-2.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="text-sm">📅</span>
-            <h3 className="text-xs font-black text-[#0a84ff] uppercase tracking-wider">
+            <span className="krueger-section-icon w-6 h-6 rounded-lg flex items-center justify-center text-xs">
+              📅
+            </span>
+            <h3 className="text-xs font-black text-[var(--accent)] uppercase tracking-wider">
               Scheduled Jobs Quick List
             </h3>
           </div>
@@ -780,7 +785,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   key={entry.key}
                   type="button"
                   onClick={() => onOpenFolder(entry.customer.id)}
-                  className="w-full text-left p-2.5 rounded-lg bg-[var(--surface-subtle)] hover:bg-[#0a84ff]/10 border border-[var(--border)] hover:border-[#0a84ff]/60 transition-colors flex items-center justify-between gap-2.5 cursor-pointer"
+                  className="w-full text-left p-2.5 rounded-lg bg-[var(--surface-subtle)] hover:border-[var(--accent)] border border-[var(--border)] transition-colors flex items-center justify-between gap-2.5 cursor-pointer"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 flex-wrap">

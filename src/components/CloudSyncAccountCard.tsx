@@ -133,21 +133,18 @@ export const CloudSyncAccountCard: React.FC<CloudSyncAccountProps> = ({
   const isCriticalSingleCustomer = Boolean(topOversized && topOversized.bytes >= 950 * 1024);
 
   return (
-    <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-3.5 sm:p-4 shadow-sm space-y-3">
+    <div
+      data-cloud-sync-card="true"
+      className="krueger-section-card bg-[var(--surface)] rounded-2xl p-3.5 sm:p-4 shadow-sm space-y-3"
+    >
       {/* Header Row */}
-      <div className="flex items-center justify-between gap-2">
+      <div className="krueger-section-divider pb-2.5 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <div
-            className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border ${
-              isAuthorizedAdmin
-                ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-400'
-                : 'bg-[var(--surface-subtle)] border-[var(--border)] text-[var(--accent)]'
-            }`}
-          >
+          <div className="krueger-section-icon w-8 h-8 rounded-xl flex items-center justify-center shrink-0">
             <Cloud className="w-4 h-4" />
           </div>
           <div className="min-w-0">
-            <h3 className="text-xs font-extrabold uppercase tracking-wide text-[var(--text)] leading-tight">
+            <h3 className="text-xs font-extrabold uppercase tracking-wide text-[var(--accent)] leading-tight">
               Cloud Sync Account
             </h3>
             <p className="text-[10px] text-[var(--text-muted)] truncate">
@@ -193,7 +190,7 @@ export const CloudSyncAccountCard: React.FC<CloudSyncAccountProps> = ({
                 ? 'text-red-400'
                 : hasSingleCustomerWarning
                   ? 'text-amber-400'
-                  : 'text-emerald-400'
+                  : 'text-[var(--accent)]'
             }`}
           >
             {hasSingleCustomerWarning
@@ -211,14 +208,20 @@ export const CloudSyncAccountCard: React.FC<CloudSyncAccountProps> = ({
           aria-valuemax={100}
         >
           <div
+            data-cloud-storage-bar="true"
             className={`h-full rounded-full transition-all duration-300 ${
               isCriticalSingleCustomer
                 ? 'bg-gradient-to-r from-red-500 to-rose-500'
                 : hasSingleCustomerWarning
                   ? 'bg-gradient-to-r from-amber-500 to-red-500'
-                  : 'bg-gradient-to-r from-emerald-500 to-sky-500'
+                  : ''
             }`}
-            style={{ width: `${barWidthPercent}%` }}
+            style={{
+              width: `${barWidthPercent}%`,
+              ...(!isCriticalSingleCustomer && !hasSingleCustomerWarning
+                ? { backgroundColor: 'var(--accent)' }
+                : {}),
+            }}
           />
         </div>
 

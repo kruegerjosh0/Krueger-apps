@@ -123,15 +123,18 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
           <button
             key={t.title}
             type="button"
+            data-tool-tile="true"
             data-backup-tile={t.isBackupTile ? 'true' : undefined}
             onClick={t.action}
-            className={`bg-[var(--surface)] hover:border-[var(--accent)] border p-3 sm:p-4 rounded-xl flex flex-col items-center justify-center text-center gap-1 sm:gap-1.5 shadow-sm transition-all active:scale-95 cursor-pointer ${
+            className={`krueger-tool-tile bg-[var(--surface)] border p-3 sm:p-4 rounded-xl flex flex-col items-center justify-center text-center gap-1 sm:gap-1.5 shadow-sm active:scale-95 cursor-pointer ${
               t.isBackupTile && backupBadge.isOverdue
-                ? 'border-amber-400/75 shadow-amber-500/10'
-                : 'border-[var(--border)]'
+                ? '!border-amber-400/75 shadow-amber-500/10'
+                : ''
             }`}
           >
-            <span className="text-xl sm:text-2xl">{t.icon}</span>
+            <span className="krueger-tool-icon w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center text-xl sm:text-2xl mb-0.5">
+              {t.icon}
+            </span>
             <span className="font-extrabold text-[11px] sm:text-xs uppercase tracking-wide text-[var(--text)] truncate max-w-full">
               {t.title}
             </span>

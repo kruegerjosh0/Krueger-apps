@@ -871,15 +871,18 @@ export const WeatherView: React.FC<WeatherViewProps> = ({
           )}
 
           {/* 5. 2x3 Current Conditions Metric Cards Grid */}
-          <div className="bg-[#121418] border border-[#22262e] rounded-2xl p-3.5 shadow-md flex flex-col gap-2.5">
-            <div className="flex items-center justify-between gap-2">
+          <div
+            data-current-conditions-card="true"
+            className="krueger-section-card bg-[var(--surface)] rounded-2xl p-3.5 shadow-md flex flex-col gap-2.5"
+          >
+            <div className="krueger-section-divider pb-2 flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
-                <span className="w-1.5 h-3.5 rounded-full bg-[#F05514]" aria-hidden="true" />
-                <h3 className="text-[10.5px] font-black uppercase tracking-widest text-[#cbd5e1]">
+                <span className="krueger-section-bar w-1.5 h-3.5 rounded-full" aria-hidden="true" />
+                <h3 className="text-[10.5px] font-black uppercase tracking-widest text-[var(--accent)]">
                   Current Conditions
                 </h3>
               </div>
-              <span className="text-[10px] font-semibold text-[#64748b]">
+              <span className="text-[10px] font-semibold text-[var(--text-muted)]">
                 Updated {weather.fetchedAt}
               </span>
             </div>

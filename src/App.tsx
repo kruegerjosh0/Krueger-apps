@@ -26,6 +26,14 @@ import {
   mergeColorArchiveEntries,
 } from './utils/toolsInterconnect';
 import {
+  ACCENT_SWATCHES,
+  AccentStyleMode,
+  BaseThemeMode,
+  applyVisualTheme,
+  normalizeAccentStyle,
+  normalizeBaseTheme,
+} from './utils/themeHelpers';
+import {
   DEFAULT_NOTE_FOLDERS,
   BUILT_IN_FOLDER_IDS,
   normalizeNoteFolders,
@@ -299,11 +307,32 @@ export default function App() {
     constants,
   };
 
-  // Theme & Accents
-  const [baseTheme, setBaseTheme] = useState<'dark' | 'light'>('dark');
-  const [accent1, setAccent1] = useState('#bf5af2');
-  const [accent2, setAccent2] = useState('#0a84ff');
-  const [accent3, setAccent3] = useState('#30d158');
+  // Theme, Accents & Accent Intensity Style (instant hydration to prevent flash)
+  const [baseTheme, setBaseTheme] = useState<BaseThemeMode>(() =>
+    normalizeBaseTheme(readLocalCacheSync<string>('KMaster_BaseMode', 'dark'))
+  );
+  const [accent1, setAccent1] = useState<string>(() =>
+    readLocalCacheSync<string>('KMaster_Accent1', '#f1c40f')
+  );
+  const [accent2, setAccent2] = useState<string>(() =>
+    readLocalCacheSync<string>('KMaster_Accent2', '#0a84ff')
+  );
+  const [accent3, setAccent3] = useState<string>(() =>
+    readLocalCacheSync<string>('KMaster_Accent3', '#30d158')
+  );
+  const [accentStyle, setAccentStyle] = useState<AccentStyleMode>(() =>
+    normalizeAccentStyle(readLocalCacheSync<string>('KMaster_AccentStyle', 'bold'))
+  );
+
+  useEffect(() => {
+    applyVisualTheme({
+      baseTheme,
+      accent: accent1,
+      accentSecondary: accent2,
+      accentTertiary: accent3,
+      accentStyle,
+    });
+  }, [baseTheme, accent1, accent2, accent3, accentStyle]);
 
   // Location & Weather
   const [currentLocation, setCurrentLocation] = useState<LocationInfo>(DEFAULT_WISCONSIN_PRESETS[0]);
@@ -502,17 +531,28 @@ export default function App() {
   // Initial Load from IDB / LocalStorage
   useEffect(() => {
     const initializeData = async () => {
-      const savedTheme = await loadRecord<'dark' | 'light'>('KMaster_BaseMode', 'dark');
+      const savedTheme = normalizeBaseTheme(
+        await loadRecord<string>('KMaster_BaseMode', 'dark')
+      );
       setBaseTheme(savedTheme);
-      applyTheme(savedTheme);
 
-      const a1 = await loadRecord<string>('KMaster_Accent1', '#bf5af2');
+      const a1 = await loadRecord<string>('KMaster_Accent1', '#f1c40f');
       const a2 = await loadRecord<string>('KMaster_Accent2', '#0a84ff');
       const a3 = await loadRecord<string>('KMaster_Accent3', '#30d158');
+      const savedStyle = normalizeAccentStyle(
+        await loadRecord<string>('KMaster_AccentStyle', 'bold')
+      );
       setAccent1(a1);
       setAccent2(a2);
       setAccent3(a3);
-      applyAccents(a1, a2, a3);
+      setAccentStyle(savedStyle);
+      applyVisualTheme({
+        baseTheme: savedTheme,
+        accent: a1,
+        accentSecondary: a2,
+        accentTertiary: a3,
+        accentStyle: savedStyle,
+      });
 
       let activeCustomers = await loadRecord<Customer[]>('KMaster_C', []);
       activeCustomers = await runOneTimeDemoDataPurge(activeCustomers);
@@ -1330,46 +1370,74 @@ export default function App() {
     }
   };
 
-  const applyTheme = (theme: 'dark' | 'light') => {
-    if (theme === 'light') {
-      document.body.classList.add('light-mode');
-    } else {
-      document.body.classList.remove('light-mode');
-    }
+  const applyTheme = (theme: BaseThemeMode) => {
+    applyVisualTheme({
+      baseTheme: theme,
+      accent: accent1,
+      accentSecondary: accent2,
+      accentTertiary: accent3,
+      accentStyle,
+    });
   };
 
   const applyAccents = (a1: string, a2: string, a3: string) => {
-    document.documentElement.style.setProperty('--accent', a1);
-    document.documentElement.style.setProperty('--accent-secondary', a2);
-    document.documentElement.style.setProperty('--accent-tertiary', a3);
+    applyVisualTheme({
+      baseTheme,
+      accent: a1,
+      accentSecondary: a2,
+      accentTertiary: a3,
+      accentStyle,
+    });
   };
 
-  const handleUpdateTheme = (theme: 'dark' | 'light') => {
-    setBaseTheme(theme);
-    applyTheme(theme);
-    saveRecord('KMaster_BaseMode', theme);
-    showToast(`Base theme: ${theme}`);
+  const handleUpdateTheme = (theme: BaseThemeMode) => {
+    const normalized = normalizeBaseTheme(theme);
+    setBaseTheme(normalized);
+    applyVisualTheme({
+      baseTheme: normalized,
+      accent: accent1,
+      accentSecondary: accent2,
+      accentTertiary: accent3,
+      accentStyle,
+    });
+    saveRecord('KMaster_BaseMode', normalized);
+    const label =
+      normalized === 'oled'
+        ? 'OLED True Black'
+        : normalized === 'light'
+          ? 'Daylight Light'
+          : 'Dark Slate';
+    showToast(`Base Surface: ${label}`);
   };
 
-  let accentCycle = 0;
   const handlePickAccent = (hex: string) => {
-    accentCycle = (accentCycle + 1) % 3;
-    if (accentCycle === 1) {
-      setAccent1(hex);
-      applyAccents(hex, accent2, accent3);
-      saveRecord('KMaster_Accent1', hex);
-      showToast('Primary Accent Set');
-    } else if (accentCycle === 2) {
-      setAccent2(hex);
-      applyAccents(accent1, hex, accent3);
-      saveRecord('KMaster_Accent2', hex);
-      showToast('Secondary Accent Set');
-    } else {
-      setAccent3(hex);
-      applyAccents(accent1, accent2, hex);
-      saveRecord('KMaster_Accent3', hex);
-      showToast('Tertiary Accent Set');
-    }
+    setAccent1(hex);
+    applyVisualTheme({
+      baseTheme,
+      accent: hex,
+      accentSecondary: accent2,
+      accentTertiary: accent3,
+      accentStyle,
+    });
+    saveRecord('KMaster_Accent1', hex);
+    const matched = ACCENT_SWATCHES.find((s) => s.hex.toLowerCase() === hex.toLowerCase());
+    showToast(`Accent Color: ${matched ? matched.name : hex}`);
+  };
+
+  const handleUpdateAccentStyle = (style: AccentStyleMode) => {
+    const normalized = normalizeAccentStyle(style);
+    setAccentStyle(normalized);
+    applyVisualTheme({
+      baseTheme,
+      accent: accent1,
+      accentSecondary: accent2,
+      accentTertiary: accent3,
+      accentStyle: normalized,
+    });
+    saveRecord('KMaster_AccentStyle', normalized);
+    const label =
+      normalized === 'minimal' ? 'Minimal' : normalized === 'glow' ? 'Glow Trim' : 'Bold Trim';
+    showToast(`Accent Style: ${label}`);
   };
 
   const geocodeTimersRef = useRef<Map<number, number>>(new Map());
@@ -3584,6 +3652,8 @@ export default function App() {
           settings={settings}
           constants={constants}
           baseTheme={baseTheme}
+          accentColor={accent1}
+          accentStyle={accentStyle}
           customLogo={customLogo}
           onUpdateSettings={(newSettings) => {
             setSettings(newSettings);
@@ -3595,6 +3665,7 @@ export default function App() {
           }}
           onUpdateTheme={handleUpdateTheme}
           onPickAccent={handlePickAccent}
+          onUpdateAccentStyle={handleUpdateAccentStyle}
           onUploadLogo={(file) => {
             const reader = new FileReader();
             reader.onload = () => {

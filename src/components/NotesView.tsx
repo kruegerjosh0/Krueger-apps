@@ -341,8 +341,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
             onClick={() => setSelectedFolder('ALL')}
             className={`px-3 py-1.5 rounded-full text-[11px] font-extrabold border whitespace-nowrap shrink-0 cursor-pointer transition-all ${
               selectedFolder === 'ALL'
-                ? 'bg-[var(--accent)] text-white border-[var(--accent)] shadow'
-                : 'bg-[var(--surface)] text-[var(--text-muted)] border-[var(--border)] hover:text-[var(--text)]'
+                ? 'krueger-chip-active shadow'
+                : 'bg-[var(--surface)] text-[var(--text-muted)] border-[var(--border)] hover:text-[var(--text)] hover:border-[var(--accent)]'
             }`}
           >
             All ({folderCounts.ALL || 0})
@@ -372,8 +372,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 onClick={() => setSelectedFolder(folder.id)}
                 className={`px-3 py-1.5 rounded-full text-[11px] font-extrabold border whitespace-nowrap shrink-0 cursor-pointer transition-all flex items-center gap-1 ${
                   active
-                    ? 'bg-[var(--accent-secondary)] text-white border-[var(--accent-secondary)] shadow'
-                    : 'bg-[var(--surface)] text-[var(--text)] border-[var(--border)] hover:border-[var(--accent-secondary)]'
+                    ? 'krueger-chip-active shadow'
+                    : 'bg-[var(--surface)] text-[var(--text)] border-[var(--border)] hover:border-[var(--accent)]'
                 }`}
               >
                 <span>{folder.icon || '📂'}</span>

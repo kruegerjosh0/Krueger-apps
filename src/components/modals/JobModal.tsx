@@ -156,6 +156,12 @@ export const JobModal: React.FC<JobModalProps> = ({
   const [showLaborTotal, setShowLaborTotal] = useState(initialActiveSnap.showLaborTotal ?? true);
   const [showOverallTotal, setShowOverallTotal] = useState(initialActiveSnap.showOverallTotal ?? false);
   const [matsIncluded, setMatsIncluded] = useState(initialActiveSnap.matsIncluded ?? false);
+  const [customerSuppliedPaint, setCustomerSuppliedPaint] = useState(
+    Boolean(initialActiveSnap.customerSuppliedPaint ?? job?.customerSuppliedPaint)
+  );
+  const [customerSuppliedSupplies, setCustomerSuppliedSupplies] = useState(
+    Boolean(initialActiveSnap.customerSuppliedSupplies ?? job?.customerSuppliedSupplies)
+  );
 
   const [internalNotes, setInternalNotes] = useState(initialActiveSnap.internalNotes || '');
   const [prepScope, setPrepScope] = useState(initialActiveSnap.prepScope || '');
@@ -218,6 +224,8 @@ export const JobModal: React.FC<JobModalProps> = ({
     setShowLaborTotal(snap.showLaborTotal ?? true);
     setShowOverallTotal(snap.showOverallTotal ?? false);
     setMatsIncluded(snap.matsIncluded ?? false);
+    setCustomerSuppliedPaint(Boolean(snap.customerSuppliedPaint));
+    setCustomerSuppliedSupplies(Boolean(snap.customerSuppliedSupplies));
     setInternalNotes(snap.internalNotes || '');
     setPrepScope(snap.prepScope || '');
     setScope(snap.scope || '');
@@ -703,6 +711,8 @@ export const JobModal: React.FC<JobModalProps> = ({
       showLaborTotal,
       showOverallTotal,
       matsIncluded,
+      customerSuppliedPaint,
+      customerSuppliedSupplies,
       internalNotes,
       paintRate,
       repairRate,
@@ -794,6 +804,8 @@ export const JobModal: React.FC<JobModalProps> = ({
       showLaborTotal: mirrorSnap.showLaborTotal,
       showOverallTotal: mirrorSnap.showOverallTotal,
       matsIncluded: mirrorSnap.matsIncluded,
+      customerSuppliedPaint: Boolean(mirrorSnap.customerSuppliedPaint),
+      customerSuppliedSupplies: Boolean(mirrorSnap.customerSuppliedSupplies),
       paintRate: mirrorSnap.paintRate,
       repairRate: mirrorSnap.repairRate,
       disc: mirrorSnap.disc,
@@ -1752,6 +1764,30 @@ export const JobModal: React.FC<JobModalProps> = ({
                 </label>
               </div>
 
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1 border-t border-[var(--border)]/60 text-xs">
+                <label className="flex items-center gap-1.5 cursor-pointer font-bold text-amber-300">
+                  <input
+                    type="checkbox"
+                    data-customer-supplied-paint="true"
+                    checked={customerSuppliedPaint}
+                    onChange={(e) => setCustomerSuppliedPaint(e.target.checked)}
+                    className="w-4 h-4 rounded accent-amber-400"
+                  />
+                  <span>Customer Supplied Paint</span>
+                </label>
+
+                <label className="flex items-center gap-1.5 cursor-pointer font-bold text-amber-300">
+                  <input
+                    type="checkbox"
+                    data-customer-supplied-supplies="true"
+                    checked={customerSuppliedSupplies}
+                    onChange={(e) => setCustomerSuppliedSupplies(e.target.checked)}
+                    className="w-4 h-4 rounded accent-amber-400"
+                  />
+                  <span>Customer Supplied Supplies</span>
+                </label>
+              </div>
+
               <div className="text-[10px] text-[var(--text-muted)] leading-relaxed">
                 {matsIncluded ? (
                   <span className="text-[#30d158] font-semibold">
@@ -2263,7 +2299,7 @@ export const JobModal: React.FC<JobModalProps> = ({
           )}
         </div>
 
-        {/* Send Paint & Supplies to Shopping List */}
+        {/* Generate Complete Materials & Shopping List */}
         {onSendToShoppingList && (
           <button
             type="button"
@@ -2273,6 +2309,8 @@ export const JobModal: React.FC<JobModalProps> = ({
                 showLaborTotal,
                 showOverallTotal,
                 matsIncluded,
+                customerSuppliedPaint,
+                customerSuppliedSupplies,
                 internalNotes,
                 paintRate,
                 repairRate,
@@ -2297,6 +2335,8 @@ export const JobModal: React.FC<JobModalProps> = ({
                 showLaborTotal,
                 showOverallTotal,
                 matsIncluded,
+                customerSuppliedPaint,
+                customerSuppliedSupplies,
                 internalNotes,
                 paintRate,
                 repairRate,
@@ -2323,7 +2363,7 @@ export const JobModal: React.FC<JobModalProps> = ({
             className="w-full py-2.5 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-400/55 text-emerald-200 font-extrabold text-xs rounded-xl shadow cursor-pointer transition-transform active:scale-95 flex items-center justify-center gap-1.5"
           >
             <span>🛒</span>
-            <span>Send Paint &amp; Supplies to Shopping List</span>
+            <span>Generate Materials &amp; Shopping List</span>
           </button>
         )}
 

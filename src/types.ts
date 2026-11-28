@@ -39,6 +39,8 @@ export interface ProjectDocumentSnapshot {
   showLaborTotal: boolean;
   showOverallTotal: boolean;
   matsIncluded: boolean;
+  customerSuppliedPaint?: boolean;
+  customerSuppliedSupplies?: boolean;
   internalNotes?: string;
   paintRate: string;
   repairRate: number;
@@ -73,6 +75,8 @@ export interface JobProject {
   showLaborTotal: boolean;
   showOverallTotal: boolean;
   matsIncluded: boolean;
+  customerSuppliedPaint?: boolean;
+  customerSuppliedSupplies?: boolean;
   internalNotes?: string;
   paintRate: string;
   repairRate: number;
@@ -182,6 +186,8 @@ export interface ShoppingItem {
   qty: string;
   checked: boolean;
   store?: ShoppingStoreGroup;
+  section?: 'COATINGS' | 'SUPPLIES';
+  customerSupplied?: boolean;
   customerName?: string;
   jobTitle?: string;
   details?: string;

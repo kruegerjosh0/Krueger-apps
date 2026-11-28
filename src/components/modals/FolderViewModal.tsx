@@ -1087,7 +1087,7 @@ export const FolderViewModal: React.FC<FolderViewModalProps> = ({
                         title="Push paint products, sheens, colors, gallons & prep supplies to Shopping List grouped by store"
                       >
                         <span>🛒</span>
-                        <span>Send Paint &amp; Supplies to Shopping List</span>
+                        <span>Generate Materials &amp; Shopping List</span>
                       </button>
                     )}
                     <button

@@ -141,6 +141,12 @@ export function inferShoppingStore(item: Pick<ShoppingItem, 'name' | 'store' | '
     combined.includes('cashmere') ||
     combined.includes('proclassic') ||
     combined.includes('promar') ||
+    combined.includes('angled') ||
+    combined.includes('sash brush') ||
+    combined.includes('roller cover') ||
+    combined.includes('roller frame') ||
+    combined.includes('roller grid') ||
+    combined.includes('paint tray') ||
     /\bsw\s*\d{3,4}\b/i.test(combined)
   ) {
     return 'Sherwin-Williams';
@@ -153,10 +159,9 @@ export function inferShoppingStore(item: Pick<ShoppingItem, 'name' | 'store' | '
     combined.includes('drop cloth') ||
     combined.includes('caulk') ||
     combined.includes('spackle') ||
+    combined.includes('nail hole') ||
     combined.includes('sandpaper') ||
     combined.includes('drywall') ||
-    combined.includes('roller') ||
-    combined.includes('brush') ||
     combined.includes('kilz') ||
     combined.includes('zinsser') ||
     combined.includes('spray nine') ||
@@ -167,110 +172,402 @@ export function inferShoppingStore(item: Pick<ShoppingItem, 'name' | 'store' | '
   return 'Other';
 }
 
+export function inferShoppingSection(
+  item: Pick<ShoppingItem, 'name' | 'section' | 'qty'>
+): 'COATINGS' | 'SUPPLIES' {
+  if (item.section === 'COATINGS' || item.section === 'SUPPLIES') {
+    return item.section;
+  }
+  const combined = `${item.name || ''} ${item.qty || ''}`.toLowerCase();
+  if (
+    combined.includes('brush') ||
+    combined.includes('roller') ||
+    combined.includes('bucket') ||
+    combined.includes('grid') ||
+    combined.includes('tray') ||
+    combined.includes('tape') ||
+    combined.includes('plastic') ||
+    combined.includes('caulk') ||
+    combined.includes('spackle') ||
+    combined.includes('nail hole') ||
+    combined.includes('rosin') ||
+    combined.includes('drop cloth') ||
+    combined.includes('sundries')
+  ) {
+    return 'SUPPLIES';
+  }
+  if (
+    combined.includes('gal') ||
+    combined.includes('qt') ||
+    combined.includes('quart') ||
+    combined.includes('emerald') ||
+    combined.includes('duration') ||
+    combined.includes('superpaint') ||
+    combined.includes('cashmere') ||
+    combined.includes('proclassic') ||
+    combined.includes('promar') ||
+    combined.includes('primer') ||
+    combined.includes('paint')
+  ) {
+    return 'COATINGS';
+  }
+  return 'SUPPLIES';
+}
+
+function parseExplicitGallonsOrQuarts(og?: string): { gallons: number; isExplicitQuart: boolean } | null {
+  const raw = (og || '').trim().toLowerCase();
+  if (!raw) return null;
+  if (raw.includes('qt') || raw.includes('quart')) {
+    const num = parseFloat(raw) || 1;
+    return { gallons: num * 0.25, isExplicitQuart: num <= 2 };
+  }
+  const num = parseFloat(raw);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return { gallons: num, isExplicitQuart: num <= 0.35 };
+}
+
 /**
- * Extracts grouped paint products/colors/sheens/gallons (Sherwin-Williams) and prep sundries (Menards)
- * from a project/estimate ready to insert directly into the Rolling Shopping List.
+ * Generates a complete, store-grouped Paint + Auto-Calculated Brushes, Rollers & Prep Supplies
+ * shopping list from a project/estimate:
+ *  - Sherwin-Williams: exact paint coatings (gal/qt) + 1 angled brush per color +
+ *    1 roller cover per color (2 covers if 3+ gal) + 1 bucket & grid per color
+ *    (or tray + liner for quart-only accent/trim colors) + 1x 9" roller frame.
+ *  - Menards: room-scaled painter's tape (1 roll / 2 rooms, min 1), plastic sheeting (min 1 roll),
+ *    caulk (scaled by room/trim scope, min 1-2 tubes), and 1x nail hole filler / spackle.
+ *  - Respects "Customer Supplied Paint" & "Customer Supplied Supplies" checkboxes (flags & pre-checks).
  */
 export function buildShoppingItemsFromJob(
   customer: Customer,
   job: JobProject,
   spreadRate = 350
-): Array<Omit<ShoppingItem, 'id' | 'checked'>> {
+): Array<Omit<ShoppingItem, 'id'>> {
   const snap = getFinalBillSnapshot(job) || getEstimateSnapshot(job);
   const rooms = snap.rooms || job.rooms || [];
   const jobLabel = job.title || 'Project';
-  const items: Array<Omit<ShoppingItem, 'id' | 'checked'>> = [];
+  const items: Array<Omit<ShoppingItem, 'id'>> = [];
 
-  // 1. Group paint coatings by Product + Sheen + Color and sum calculated gallons
-  const paintBuckets = new Map<
+  const allProse = [snap.prepScope || '', snap.scope || '', snap.internalNotes || '']
+    .join('\n')
+    .toLowerCase();
+
+  const customerSuppliedPaint = Boolean(
+    snap.customerSuppliedPaint ||
+      job.customerSuppliedPaint ||
+      /customer\s+supplied\s+paint|homeowner\s+supplied\s+paint|client\s+providing\s+paint/i.test(
+        allProse
+      )
+  );
+  const customerSuppliedSupplies = Boolean(
+    snap.customerSuppliedSupplies ||
+      job.customerSuppliedSupplies ||
+      /customer\s+supplied\s+supplies|homeowner\s+supplied\s+supplies|client\s+providing\s+supplies/i.test(
+        allProse
+      )
+  );
+
+  // 1. Group Paint & Coatings by Product + Sheen + Color, AND track distinct colors for applicator scaling
+  const coatingBuckets = new Map<
     string,
-    { prod: string; sheen: string; color: string; gallons: number; rooms: string[] }
+    {
+      prod: string;
+      sheen: string;
+      color: string;
+      colorLabel: string;
+      gallons: number;
+      isQuartOnly: boolean;
+      rooms: string[];
+    }
+  >();
+
+  const distinctColors = new Map<
+    string,
+    {
+      colorLabel: string;
+      gallons: number;
+      isQuartOnly: boolean;
+      isAccentOrTrim: boolean;
+    }
   >();
 
   rooms.forEach((r) => {
     const prod = (r.prod || '').trim();
     const sheen = (r.sheen || '').trim();
     const color = (r.color || '').trim();
-    const gals = computeRoomGallons(r, spreadRate);
-    if (!prod && !color && !sheen && gals <= 0) return;
+    const roomLabel = (r.n || '').trim();
+    const explicit = parseExplicitGallonsOrQuarts(r.og);
+    const computedGals = explicit ? explicit.gallons : computeRoomGallons(r, spreadRate);
+
+    if (!prod && !color && !sheen && computedGals <= 0) return;
 
     const effectiveProd = prod || 'Interior / Exterior Paint';
-    const key = `${effectiveProd.toLowerCase()}||${sheen.toLowerCase()}||${color.toLowerCase()}`;
-    const existing = paintBuckets.get(key);
-    const roomLabel = (r.n || '').trim();
-    if (existing) {
-      existing.gallons += gals > 0 ? gals : 1;
-      if (roomLabel && !existing.rooms.includes(roomLabel)) {
-        existing.rooms.push(roomLabel);
+    const colorLabel = color || [effectiveProd, sheen].filter(Boolean).join(' ');
+    const gallonsToAdd = computedGals > 0 ? computedGals : 1;
+    const isAccentOrTrim =
+      /trim|door|accent|baseboard|casing|cabinet|shutter|rail/i.test(
+        `${roomLabel} ${color} ${sheen}`
+      );
+    const roomIsQuart =
+      Boolean(explicit?.isExplicitQuart) || (gallonsToAdd <= 0.35 && gallonsToAdd > 0);
+
+    const coatingKey = `${effectiveProd.toLowerCase()}||${sheen.toLowerCase()}||${color.toLowerCase()}`;
+    const existingCoating = coatingBuckets.get(coatingKey);
+    if (existingCoating) {
+      existingCoating.gallons += gallonsToAdd;
+      existingCoating.isQuartOnly = existingCoating.gallons <= 0.35;
+      if (roomLabel && !existingCoating.rooms.includes(roomLabel)) {
+        existingCoating.rooms.push(roomLabel);
       }
     } else {
-      paintBuckets.set(key, {
+      coatingBuckets.set(coatingKey, {
         prod: effectiveProd,
         sheen,
         color,
-        gallons: gals > 0 ? gals : 1,
+        colorLabel,
+        gallons: gallonsToAdd,
+        isQuartOnly: roomIsQuart,
         rooms: roomLabel ? [roomLabel] : [],
+      });
+    }
+
+    const colorKey = colorLabel.toLowerCase();
+    const existingColor = distinctColors.get(colorKey);
+    if (existingColor) {
+      existingColor.gallons += gallonsToAdd;
+      existingColor.isQuartOnly = existingColor.gallons <= 0.35;
+      existingColor.isAccentOrTrim = existingColor.isAccentOrTrim && isAccentOrTrim;
+    } else {
+      distinctColors.set(colorKey, {
+        colorLabel,
+        gallons: gallonsToAdd,
+        isQuartOnly: roomIsQuart,
+        isAccentOrTrim,
       });
     }
   });
 
-  paintBuckets.forEach((bucket) => {
+  // Push Section 1: Paint & Coatings
+  coatingBuckets.forEach((bucket) => {
     const lowerProd = bucket.prod.toLowerCase();
     const store: ShoppingStoreGroup =
       lowerProd.includes('zinsser') || lowerProd.includes('kilz')
         ? 'Menards'
         : 'Sherwin-Williams';
     const specParts = [bucket.prod, bucket.sheen, bucket.color].filter(Boolean);
-    const qtyRounded = Math.max(1, Math.ceil(bucket.gallons));
+    const qtyLabel = bucket.isQuartOnly
+      ? '1 qt'
+      : `${Math.max(1, Math.ceil(bucket.gallons))} gal`;
+    const roomDetail = bucket.rooms.length > 0 ? `Rooms: ${bucket.rooms.join(', ')}` : '';
+    const detailText = [
+      customerSuppliedPaint ? 'Customer Supplied Paint (Verify on site)' : '',
+      roomDetail,
+    ]
+      .filter(Boolean)
+      .join(' • ');
+
     items.push({
       name: specParts.join(' — '),
-      qty: `${qtyRounded} gal`,
+      qty: qtyLabel,
+      checked: customerSuppliedPaint,
+      customerSupplied: customerSuppliedPaint,
       store,
+      section: 'COATINGS',
       customerName: customer.name,
       jobTitle: jobLabel,
-      details: bucket.rooms.length > 0 ? `Rooms: ${bucket.rooms.join(', ')}` : undefined,
+      details: detailText || undefined,
     });
   });
 
-  // 2. Scan prepScope & room prep checklists for standard Menards supply items
-  const allPrepText = [
-    snap.prepScope || '',
-    snap.scope || '',
-    ...rooms.flatMap((r) => r.prep || []),
-  ]
-    .join('\n')
-    .toLowerCase();
+  // Push Section 2A (Sherwin-Williams): Auto-Calculated Brushes, Rollers, Buckets/Grids (or Tray/Liner) & Frame
+  const supplyDetailNote = customerSuppliedSupplies
+    ? 'Customer Supplied Supplies (Verify on site)'
+    : undefined;
 
-  const sundryMatchers: Array<{ match: RegExp; name: string; qty: string }> = [
-    { match: /tape|mask|baseboard/, name: 'Painter Tape & Masking Film', qty: '2 rolls' },
-    { match: /plastic|sheeting|cover furniture/, name: 'Plastic Sheeting Roll', qty: '1 roll' },
-    { match: /rosin paper/, name: 'Rosin Paper Roll', qty: '1 roll' },
-    { match: /caulk/, name: 'Paintable Acrylic Caulk Tubes', qty: '3 tubes' },
-    { match: /patch|drywall|nail hole|spackle/, name: 'Drywall Compound / Spackle & Sandpaper', qty: '1 kit' },
-    { match: /prime|stain/, name: 'Stain-Blocking Primer', qty: '1 gal' },
-    { match: /degrease|spray nine/, name: 'Spray Nine Cleaner & Rags', qty: '1 bottle' },
-  ];
+  const colorList = Array.from(distinctColors.values());
+  const effectiveColors =
+    colorList.length > 0
+      ? colorList
+      : rooms.length > 0
+        ? [{ colorLabel: 'Primary Color', gallons: 1, isQuartOnly: false, isAccentOrTrim: false }]
+        : [];
 
-  sundryMatchers.forEach((m) => {
-    if (m.match.test(allPrepText)) {
+  effectiveColors.forEach((col) => {
+    const coverCount = col.gallons >= 3 ? 2 : 1;
+
+    // 1 Angled Brush per distinct paint color
+    items.push({
+      name: `2.5" Angled Sash Brush — ${col.colorLabel}`,
+      qty: '1 brush',
+      checked: customerSuppliedSupplies,
+      customerSupplied: customerSuppliedSupplies,
+      store: 'Sherwin-Williams',
+      section: 'SUPPLIES',
+      customerName: customer.name,
+      jobTitle: jobLabel,
+      details: supplyDetailNote || `Dedicated brush for ${col.colorLabel}`,
+    });
+
+    // 1 Roller Cover per distinct paint color (2 covers if 3+ gallons)
+    items.push({
+      name: `9" Roller Cover — ${col.colorLabel}`,
+      qty: coverCount === 2 ? '2 covers' : '1 cover',
+      checked: customerSuppliedSupplies,
+      customerSupplied: customerSuppliedSupplies,
+      store: 'Sherwin-Williams',
+      section: 'SUPPLIES',
+      customerName: customer.name,
+      jobTitle: jobLabel,
+      details:
+        supplyDetailNote ||
+        (coverCount === 2
+          ? `3+ gal (${Math.ceil(col.gallons)} gal) — 2 covers for ${col.colorLabel}`
+          : `Dedicated cover for ${col.colorLabel}`),
+    });
+
+    // 1 Bucket + 1 Roller Grid per distinct gallon color, OR Tray + Liner for quart-only accent/trim colors
+    if (col.isQuartOnly) {
       items.push({
-        name: m.name,
-        qty: m.qty,
-        store: 'Menards',
+        name: `Paint Tray + Disposable Liner — ${col.colorLabel}`,
+        qty: '1 tray + liner',
+        checked: customerSuppliedSupplies,
+        customerSupplied: customerSuppliedSupplies,
+        store: 'Sherwin-Williams',
+        section: 'SUPPLIES',
         customerName: customer.name,
         jobTitle: jobLabel,
+        details: supplyDetailNote || `Quart-only accent/trim setup for ${col.colorLabel}`,
+      });
+    } else {
+      items.push({
+        name: `Paint Bucket + Roller Grid — ${col.colorLabel}`,
+        qty: '1 bucket + 1 grid',
+        checked: customerSuppliedSupplies,
+        customerSupplied: customerSuppliedSupplies,
+        store: 'Sherwin-Williams',
+        section: 'SUPPLIES',
+        customerName: customer.name,
+        jobTitle: jobLabel,
+        details: supplyDetailNote || `Dedicated bucket & grid for ${col.colorLabel}`,
       });
     }
   });
 
-  // If sundries allowance is budgeted but no specific prep keywords matched, add a general sundries line
-  if ((snap.sunVal || 0) > 0 && !items.some((i) => i.store === 'Menards')) {
+  if (effectiveColors.length > 0) {
+    // 1x 9" Roller Frame
     items.push({
-      name: 'Job Sundries (Tape, Rollers, Plastic, Caulk)',
-      qty: `$${Math.round(snap.sunVal)} budget`,
-      store: 'Menards',
+      name: '9" Heavy-Duty Roller Frame',
+      qty: '1 frame',
+      checked: customerSuppliedSupplies,
+      customerSupplied: customerSuppliedSupplies,
+      store: 'Sherwin-Williams',
+      section: 'SUPPLIES',
       customerName: customer.name,
       jobTitle: jobLabel,
+      details: supplyDetailNote || 'Standard 9" cage frame',
+    });
+  }
+
+  // Push Section 2B (Menards): Room-Scaled Masking & Prep Sundries
+  const activeRoomsCount = rooms.filter(
+    (r) =>
+      (r.n || '').trim().length > 0 ||
+      Number(r.r) > 0 ||
+      computeRoomGallons(r, spreadRate) > 0 ||
+      Boolean((r.prod || '').trim() || (r.color || '').trim())
+  ).length;
+  const roomCount = Math.max(1, activeRoomsCount);
+
+  const allPrepText = [
+    snap.prepScope || '',
+    snap.scope || '',
+    ...rooms.flatMap((r) => [r.n || '', ...(r.prep || [])]),
+  ]
+    .join('\n')
+    .toLowerCase();
+
+  const tapeRolls = Math.max(1, Math.ceil(roomCount / 2));
+  const plasticRolls = Math.max(1, Math.ceil(roomCount / 3));
+  const hasTrimOrCaulkScope = /caulk|trim|baseboard|casing|window|door|molding/i.test(allPrepText);
+  const caulkTubes = hasTrimOrCaulkScope
+    ? Math.max(2, Math.ceil(roomCount * 0.75))
+    : Math.max(1, Math.ceil(roomCount / 2));
+
+  items.push({
+    name: `Painter's Tape (1.5" Blue / FrogTape)`,
+    qty: `${tapeRolls} roll${tapeRolls === 1 ? '' : 's'}`,
+    checked: customerSuppliedSupplies,
+    customerSupplied: customerSuppliedSupplies,
+    store: 'Menards',
+    section: 'SUPPLIES',
+    customerName: customer.name,
+    jobTitle: jobLabel,
+    details: supplyDetailNote || `Scaled for ${roomCount} room${roomCount === 1 ? '' : 's'} (1 roll / 2 rooms)`,
+  });
+
+  items.push({
+    name: 'Plastic Sheeting Roll (Masking / Furniture)',
+    qty: `${plasticRolls} roll${plasticRolls === 1 ? '' : 's'}`,
+    checked: customerSuppliedSupplies,
+    customerSupplied: customerSuppliedSupplies,
+    store: 'Menards',
+    section: 'SUPPLIES',
+    customerName: customer.name,
+    jobTitle: jobLabel,
+    details: supplyDetailNote || `Scaled for ${roomCount} room${roomCount === 1 ? '' : 's'}`,
+  });
+
+  items.push({
+    name: 'Paintable Acrylic Caulk',
+    qty: `${caulkTubes} tube${caulkTubes === 1 ? '' : 's'}`,
+    checked: customerSuppliedSupplies,
+    customerSupplied: customerSuppliedSupplies,
+    store: 'Menards',
+    section: 'SUPPLIES',
+    customerName: customer.name,
+    jobTitle: jobLabel,
+    details:
+      supplyDetailNote ||
+      (hasTrimOrCaulkScope
+        ? `Trim/caulk scope (${roomCount} room${roomCount === 1 ? '' : 's'})`
+        : `Standard prep (${roomCount} room${roomCount === 1 ? '' : 's'})`),
+  });
+
+  items.push({
+    name: 'Nail Hole Filler / Lightweight Spackle',
+    qty: '1 container',
+    checked: customerSuppliedSupplies,
+    customerSupplied: customerSuppliedSupplies,
+    store: 'Menards',
+    section: 'SUPPLIES',
+    customerName: customer.name,
+    jobTitle: jobLabel,
+    details: supplyDetailNote || 'Standard surface patch prep',
+  });
+
+  if (/rosin paper/i.test(allPrepText)) {
+    items.push({
+      name: 'Rosin Paper Floor Protection Roll',
+      qty: '1 roll',
+      checked: customerSuppliedSupplies,
+      customerSupplied: customerSuppliedSupplies,
+      store: 'Menards',
+      section: 'SUPPLIES',
+      customerName: customer.name,
+      jobTitle: jobLabel,
+      details: supplyDetailNote,
+    });
+  }
+
+  if (/degrease|spray nine/i.test(allPrepText)) {
+    items.push({
+      name: 'Spray Nine Cleaner & Shop Rags',
+      qty: '1 bottle',
+      checked: customerSuppliedSupplies,
+      customerSupplied: customerSuppliedSupplies,
+      store: 'Menards',
+      section: 'SUPPLIES',
+      customerName: customer.name,
+      jobTitle: jobLabel,
+      details: supplyDetailNote,
     });
   }
 

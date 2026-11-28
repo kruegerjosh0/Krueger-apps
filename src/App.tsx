@@ -1687,32 +1687,38 @@ export default function App() {
     });
   };
 
-  // Push project paint products, sheens, colors, gallons & prep supplies straight into store-grouped Shopping List
-  const handleSendJobToShoppingList = (cust: Customer, job: JobProject) => {
+  // Generate complete color-scaled paint + brushes/rollers/prep supplies shopping list from any project
+  const handleSendJobToShoppingList = (
+    cust: Customer,
+    job: JobProject,
+    openShoppingModal = true
+  ) => {
     const generated = buildShoppingItemsFromJob(cust, job, constants.spreadRate || 350);
     if (generated.length === 0) {
-      showToast('Add room dimensions, paint products, or prep items first');
+      showToast('Add rooms, paint products, or prep items to generate a materials list');
       return;
     }
 
     const existingKeys = new Set(
-      shoppingList
-        .filter((i) => !i.checked)
-        .map((i) => `${(i.customerName || '').toLowerCase()}::${i.name.toLowerCase()}`)
+      shoppingList.map(
+        (i) => `${(i.customerName || '').toLowerCase()}::${(i.jobTitle || '').toLowerCase()}::${i.name.toLowerCase()}`
+      )
     );
 
     const baseId = Date.now();
     const toAdd: ShoppingItem[] = [];
     generated.forEach((item, idx) => {
-      const key = `${(item.customerName || '').toLowerCase()}::${item.name.toLowerCase()}`;
+      const key = `${(item.customerName || '').toLowerCase()}::${(item.jobTitle || '').toLowerCase()}::${item.name.toLowerCase()}`;
       if (!existingKeys.has(key)) {
         existingKeys.add(key);
         toAdd.push({
           id: baseId + idx,
           name: item.name,
           qty: item.qty,
-          checked: false,
+          checked: Boolean(item.checked),
           store: item.store,
+          section: item.section,
+          customerSupplied: Boolean(item.customerSupplied),
           customerName: item.customerName,
           jobTitle: item.jobTitle,
           details: item.details,
@@ -1720,17 +1726,20 @@ export default function App() {
       }
     });
 
-    if (toAdd.length === 0) {
-      showToast('All paint & supply items for this project are already on your Shopping List');
-      return;
+    if (toAdd.length > 0) {
+      const updated = [...toAdd, ...shoppingList];
+      setShoppingList(updated);
+      saveRecord('KMaster_Shopping', updated);
+      showToast(
+        `🛒 Generated ${toAdd.length} materials & supply item${toAdd.length === 1 ? '' : 's'} for ${cust.name}`
+      );
+    } else {
+      showToast(`Materials list for ${cust.name} is already on your Shopping List`);
     }
 
-    const updated = [...toAdd, ...shoppingList];
-    setShoppingList(updated);
-    saveRecord('KMaster_Shopping', updated);
-    showToast(
-      `🛒 Sent ${toAdd.length} paint & supply item${toAdd.length === 1 ? '' : 's'} to Shopping List`
-    );
+    if (openShoppingModal) {
+      setShoppingListOpen(true);
+    }
   };
 
   // Push Calculator surface sqft & 2-coat gallons directly into a Customer Estimate as a room line item
@@ -3487,6 +3496,8 @@ export default function App() {
       {shoppingListOpen && (
         <ShoppingListModal
           items={shoppingList}
+          customers={customers}
+          onGenerateFromProject={(cust, job) => handleSendJobToShoppingList(cust, job, false)}
           onAddItem={(item) => {
             const updated = [
               {

@@ -130,6 +130,10 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
   const gpsLayerRef = useRef<L.LayerGroup | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const geocodedAttemptedRef = useRef<Set<string>>(new Set());
+  const geocodeQueueRunningRef = useRef<boolean>(false);
+  const isMountedRef = useRef<boolean>(true);
+  const customersRef = useRef<Customer[]>(customers);
+  const onUpdateCustomerRef = useRef(onUpdateCustomer);
   const hasAutoCenteredRef = useRef<boolean>(false);
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -448,54 +452,81 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
     return () => document.removeEventListener('mousedown', handleOutside);
   }, []);
 
-  // Background geocode customers that have a street address but no saved lat/lng yet
+  // Keep latest customers & updater callback in refs for paced background geocoding
   useEffect(() => {
-    let cancelled = false;
-    const toGeocode = customers.filter((c) => {
-      const hasCoords =
-        typeof c.lat === 'number' &&
-        typeof c.lng === 'number' &&
-        Number.isFinite(c.lat) &&
-        Number.isFinite(c.lng);
-      const addr = (c.address || '').trim();
-      const attemptKey = `${c.id}:${addr.toLowerCase()}`;
-      return !hasCoords && addr.length >= 5 && !geocodedAttemptedRef.current.has(attemptKey);
-    });
+    customersRef.current = customers;
+  }, [customers]);
 
-    if (toGeocode.length === 0) return;
+  useEffect(() => {
+    onUpdateCustomerRef.current = onUpdateCustomer;
+  }, [onUpdateCustomer]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  // Background geocode customers that have a street address but no saved lat/lng yet (strict 1 req/sec Nominatim pacing)
+  useEffect(() => {
+    const getPendingCustomers = () =>
+      customersRef.current.filter((c) => {
+        const hasCoords =
+          typeof c.lat === 'number' &&
+          typeof c.lng === 'number' &&
+          Number.isFinite(c.lat) &&
+          Number.isFinite(c.lng);
+        const addr = (c.address || '').trim();
+        const attemptKey = `${c.id}:${addr.toLowerCase()}`;
+        return !hasCoords && addr.length >= 5 && !geocodedAttemptedRef.current.has(attemptKey);
+      });
+
+    if (geocodeQueueRunningRef.current) return;
+    if (getPendingCustomers().length === 0) return;
+
+    geocodeQueueRunningRef.current = true;
 
     const runQueue = async () => {
-      setIsGeocodingCount(toGeocode.length);
-      for (let i = 0; i < toGeocode.length; i++) {
-        if (cancelled) break;
-        const cust = toGeocode[i];
-        const attemptKey = `${cust.id}:${(cust.address || '').trim().toLowerCase()}`;
-        geocodedAttemptedRef.current.add(attemptKey);
+      try {
+        while (isMountedRef.current) {
+          const pending = getPendingCustomers();
+          if (pending.length === 0) break;
 
-        const geo = await geocodeAddressWithNominatim(cust.address);
-        if (cancelled) break;
+          setIsGeocodingCount(pending.length);
+          const cust = pending[0];
+          const attemptKey = `${cust.id}:${(cust.address || '').trim().toLowerCase()}`;
+          geocodedAttemptedRef.current.add(attemptKey);
 
-        if (geo) {
-          setResolvedCoords((prev) => ({
-            ...prev,
-            [cust.id]: { lat: geo.lat, lng: geo.lng, isApprox: false },
-          }));
-          onUpdateCustomer({ ...cust, lat: geo.lat, lng: geo.lng });
+          const geo = await geocodeAddressWithNominatim(cust.address);
+          if (!isMountedRef.current) break;
+
+          if (geo) {
+            setResolvedCoords((prev) => ({
+              ...prev,
+              [cust.id]: { lat: geo.lat, lng: geo.lng, isApprox: false },
+            }));
+            const latestCust =
+              customersRef.current.find((c) => c.id === cust.id) || cust;
+            onUpdateCustomerRef.current({ ...latestCust, lat: geo.lat, lng: geo.lng });
+          }
+
+          const remaining = getPendingCustomers().length;
+          setIsGeocodingCount(remaining);
+          if (remaining > 0 && isMountedRef.current) {
+            await new Promise((r) => setTimeout(r, 1100));
+          }
         }
-
-        setIsGeocodingCount((prev) => Math.max(0, prev - 1));
-        if (i < toGeocode.length - 1) {
-          await new Promise((r) => setTimeout(r, 1050));
+      } finally {
+        geocodeQueueRunningRef.current = false;
+        if (isMountedRef.current) {
+          setIsGeocodingCount(0);
         }
       }
-      if (!cancelled) setIsGeocodingCount(0);
     };
 
     runQueue();
-    return () => {
-      cancelled = true;
-    };
-  }, [customers, onUpdateCustomer]);
+  }, [customers]);
 
   // Keep refs synced for geolocation callbacks & map event listeners
   useEffect(() => {
@@ -755,8 +786,13 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map || hasAutoCenteredRef.current) return;
-    hasAutoCenteredRef.current = true;
 
+    if (customerSummaries.length === 0) {
+      map.setView([HOME_BASE.lat, HOME_BASE.lng], 11, { animate: false });
+      return;
+    }
+
+    hasAutoCenteredRef.current = true;
     const pts: [number, number][] = [
       [HOME_BASE.lat, HOME_BASE.lng],
       ...customerSummaries.map((p): [number, number] => [p.lat, p.lng]),
@@ -765,10 +801,6 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
     requestAnimationFrame(() => {
       try {
         map.invalidateSize({ animate: false });
-        if (pts.length <= 1) {
-          map.setView([HOME_BASE.lat, HOME_BASE.lng], 11, { animate: false });
-          return;
-        }
         map.fitBounds(L.latLngBounds(pts), {
           paddingTopLeft: [24, 118],
           paddingBottomRight: [68, 36],

@@ -151,21 +151,21 @@ export const JOB_MAP_STATUS_META: Record<
   { label: string; shortLabel: string; color: string; bgTint: string; textColor: string }
 > = {
   UNQUOTED: {
-    label: 'Leads',
-    shortLabel: 'Leads',
+    label: 'Lead',
+    shortLabel: 'Lead',
     color: '#facc15',
     bgTint: 'rgba(250, 204, 21, 0.18)',
     textColor: '#fde047',
   },
   QUOTED: {
-    label: 'Quoted',
+    label: 'Pending Quote',
     shortLabel: 'Quoted',
-    color: '#3b82f6',
-    bgTint: 'rgba(59, 130, 246, 0.18)',
-    textColor: '#60a5fa',
+    color: '#facc15',
+    bgTint: 'rgba(250, 204, 21, 0.18)',
+    textColor: '#fde047',
   },
   SCHEDULED: {
-    label: 'Scheduled',
+    label: 'Active / Scheduled',
     shortLabel: 'Scheduled',
     color: '#22c55e',
     bgTint: 'rgba(34, 197, 94, 0.18)',
@@ -174,9 +174,9 @@ export const JOB_MAP_STATUS_META: Record<
   COMPLETED: {
     label: 'Completed',
     shortLabel: 'Completed',
-    color: '#94a3b8',
-    bgTint: 'rgba(148, 163, 184, 0.16)',
-    textColor: '#cbd5e1',
+    color: '#818cf8',
+    bgTint: 'rgba(129, 140, 248, 0.2)',
+    textColor: '#a5b4fc',
   },
 };
 

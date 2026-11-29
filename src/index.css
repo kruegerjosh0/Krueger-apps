@@ -282,6 +282,15 @@ body.accent-glow .krueger-tool-tile:hover .krueger-tool-icon {
 .leaflet-container {
   background: #0b0d12;
   font-family: inherit;
+  touch-action: none !important;
+  overscroll-behavior: none;
+}
+.krueger-no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.krueger-no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 .leaflet-control-zoom a {
   background-color: #121318 !important;

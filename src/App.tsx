@@ -2904,7 +2904,11 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] transition-colors duration-200">
+    <div
+      className={`${
+        activeTab === 'map' ? 'h-[100dvh] flex flex-col overflow-hidden' : 'min-h-screen'
+      } bg-[var(--bg)] text-[var(--text)] transition-colors duration-200`}
+    >
       {/* Toast Banner */}
       {toastMsg && (
         <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 bg-[var(--surface)] border border-[var(--accent)] text-[var(--text)] px-4 py-2 rounded-full text-xs font-bold shadow-2xl animate-in fade-in slide-in-from-bottom-2">
@@ -2995,7 +2999,13 @@ export default function App() {
       )}
 
       {/* Main Tab Content */}
-      <main className="p-2 sm:p-4 max-w-4xl mx-auto w-full overflow-x-hidden">
+      <main
+        className={
+          activeTab === 'map'
+            ? 'flex-1 min-h-0 w-full max-w-none p-0 pb-[60px] sm:pb-[64px] overflow-hidden relative flex flex-col'
+            : 'p-2 sm:p-4 max-w-4xl mx-auto w-full overflow-x-hidden'
+        }
+      >
         {activeTab === 'dash' && (
           <DashboardView
             customers={customers}

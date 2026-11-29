@@ -92,7 +92,7 @@ type SelectedPin =
   | { kind: 'SEARCH'; pin: SearchedPin }
   | { kind: 'HOME' };
 
-type MapStatusFilter = 'ALL_ACTIVE' | JobMapStatus;
+type MapStatusFilter = 'EVERYONE' | 'ACTIVE_SCHEDULED' | 'LEADS' | 'COMPLETED';
 
 function escapeHtml(raw: string): string {
   return String(raw || '')
@@ -132,26 +132,31 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
   const geocodedAttemptedRef = useRef<Set<string>>(new Set());
   const hasAutoCenteredRef = useRef<boolean>(false);
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const storeSearchAbortRef = useRef<AbortController | null>(null);
   const gpsWatchIdRef = useRef<number | null>(null);
-  const followMeRef = useRef<boolean>(true);
+  const followMeRef = useRef<boolean>(false);
   const userGpsRef = useRef<UserGpsLocation | null>(null);
   const hasGpsLockedOnceRef = useRef<boolean>(false);
 
-  // Map UI Controls (Completed gray pins OFF by default via ALL_ACTIVE)
+  // Map UI Controls — default EVERYONE so every past, current & pending customer is plotted immediately
   const [moneyView, setMoneyView] = useState<boolean>(false);
   const [showSupplyLayer, setShowSupplyLayer] = useState<boolean>(false);
   const [mapStyle, setMapStyle] = useState<'dark' | 'street'>('dark');
-  const [statusFilter, setStatusFilter] = useState<MapStatusFilter>('ALL_ACTIVE');
+  const [statusFilter, setStatusFilter] = useState<MapStatusFilter>('EVERYONE');
   const [selectedPin, setSelectedPin] = useState<SelectedPin | null>(null);
   const [callTextMenuOpen, setCallTextMenuOpen] = useState<boolean>(false);
+  const [searchPanelOpen, setSearchPanelOpen] = useState<boolean>(false);
+  const [toolsMenuOpen, setToolsMenuOpen] = useState<boolean>(false);
+  const [gpsBannerDismissed, setGpsBannerDismissed] = useState<boolean>(false);
 
   // Continuous Live GPS Tracking ("Follow Me" / "You Are Here") state
+  // Starts live GPS watch immediately in background without hijacking the initial bird's-eye Fit All view
   const [userGps, setUserGps] = useState<UserGpsLocation | null>(null);
   const [gpsStatus, setGpsStatus] = useState<'REQUESTING' | 'ACTIVE' | 'DENIED' | 'UNAVAILABLE'>(
     'REQUESTING'
   );
-  const [followMe, setFollowMe] = useState<boolean>(true);
+  const [followMe, setFollowMe] = useState<boolean>(false);
   const [isLocatingGps, setIsLocatingGps] = useState<boolean>(false);
 
   // Nearest Store Finder (Overpass API + Nominatim fallback, 25-mile radius)
@@ -235,29 +240,48 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
     });
   }, [customers, constants, resolvedCoords]);
 
-  // Counts per status for filter pills
-  const statusCounts = useMemo<Record<JobMapStatus, number>>(() => {
-    const counts: Record<JobMapStatus, number> = {
-      UNQUOTED: 0,
-      QUOTED: 0,
-      SCHEDULED: 0,
-      COMPLETED: 0,
-    };
+  // Grouped filter counts (Everyone = Active & Scheduled + Leads + Completed)
+  const filterCounts = useMemo(() => {
+    let activeScheduled = 0;
+    let leads = 0;
+    let completed = 0;
     customerSummaries.forEach((s) => {
-      counts[s.mapStatus] += 1;
+      if (s.mapStatus === 'SCHEDULED' || s.isActiveInProgress) {
+        activeScheduled += 1;
+      } else if (s.mapStatus === 'COMPLETED') {
+        completed += 1;
+      } else {
+        leads += 1;
+      }
     });
-    return counts;
+    return {
+      everyone: customerSummaries.length,
+      activeScheduled,
+      leads,
+      completed,
+    };
   }, [customerSummaries]);
 
-  const activeJobsCount =
-    statusCounts.UNQUOTED + statusCounts.QUOTED + statusCounts.SCHEDULED;
-
-  // Filtered customers currently plotted on the map (ALL_ACTIVE hides Completed by default)
+  // Filtered customers currently plotted on the map (EVERYONE shows every customer by default)
   const visibleCustomerPins = useMemo(() => {
-    if (statusFilter === 'ALL_ACTIVE') {
-      return customerSummaries.filter((s) => s.mapStatus !== 'COMPLETED');
+    if (statusFilter === 'EVERYONE') {
+      return customerSummaries;
     }
-    return customerSummaries.filter((s) => s.mapStatus === statusFilter);
+    if (statusFilter === 'ACTIVE_SCHEDULED') {
+      return customerSummaries.filter(
+        (s) => s.mapStatus === 'SCHEDULED' || s.isActiveInProgress
+      );
+    }
+    if (statusFilter === 'LEADS') {
+      return customerSummaries.filter(
+        (s) =>
+          !s.isActiveInProgress &&
+          (s.mapStatus === 'UNQUOTED' || s.mapStatus === 'QUOTED')
+      );
+    }
+    return customerSummaries.filter(
+      (s) => !s.isActiveInProgress && s.mapStatus === 'COMPLETED'
+    );
   }, [customerSummaries, statusFilter]);
 
   // Keep live GPS distances updated on found nearby stores whenever GPS moves
@@ -482,7 +506,7 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
     userGpsRef.current = userGps;
   }, [userGps]);
 
-  // Apply an incoming live GPS fix, update pulsing blue dot, and follow user if Follow Me is active
+  // Apply an incoming live GPS fix, update pulsing blue dot, and follow user ONLY when Follow Me or forceCenter is active
   const applyGpsPosition = (pos: GeolocationPosition, forceCenter = false) => {
     const nextGps: UserGpsLocation = {
       lat: pos.coords.latitude,
@@ -490,33 +514,31 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
       accuracyMeters: pos.coords.accuracy || 35,
       updatedAt: Date.now(),
     };
-    const isFirstFix = !hasGpsLockedOnceRef.current;
     hasGpsLockedOnceRef.current = true;
     userGpsRef.current = nextGps;
     setUserGps(nextGps);
     setGpsStatus('ACTIVE');
+    setGpsBannerDismissed(false);
     setIsLocatingGps(false);
 
     const map = mapInstanceRef.current;
-    if (map && (forceCenter || isFirstFix || followMeRef.current)) {
+    if (map && (forceCenter || followMeRef.current)) {
       const targetZoom = Math.max(map.getZoom(), 13);
-      if (isFirstFix && !forceCenter) {
-        map.setView([nextGps.lat, nextGps.lng], targetZoom, { animate: true });
-      } else {
-        map.flyTo([nextGps.lat, nextGps.lng], targetZoom, { duration: 0.65 });
-      }
+      map.flyTo([nextGps.lat, nextGps.lng], targetZoom, { duration: 0.65 });
     }
   };
 
   // Start (or restart) continuous high-accuracy live GPS tracking (getCurrentPosition + watchPosition)
   const startLiveGpsTracking = (opts?: {
     forceCenter?: boolean;
+    enableFollow?: boolean;
     switchRouteStartToGps?: boolean;
     showToast?: boolean;
   }) => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setGpsStatus('UNAVAILABLE');
       setFollowMe(false);
+      followMeRef.current = false;
       setIsLocatingGps(false);
       if (opts?.showToast) {
         onToast('Device GPS is unavailable in this browser — showing Home Base');
@@ -533,8 +555,11 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
     if (!userGpsRef.current) {
       setGpsStatus('REQUESTING');
     }
-    setFollowMe(true);
-    followMeRef.current = true;
+    const shouldFollow = opts?.enableFollow ?? Boolean(opts?.forceCenter);
+    if (shouldFollow) {
+      setFollowMe(true);
+      followMeRef.current = true;
+    }
     if (opts?.switchRouteStartToGps) {
       setRouteStartMode('GPS');
     }
@@ -592,17 +617,19 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
     );
   };
 
-  // Initialize Leaflet Map once & immediately start continuous live GPS tracking
+  // Initialize Leaflet Map once, lock touch gestures, auto-invalidateSize on resize/unfold, & start background GPS
   useEffect(() => {
-    if (!mapContainerRef.current || mapInstanceRef.current) return;
+    const container = mapContainerRef.current;
+    if (!container || mapInstanceRef.current) return;
 
-    const map = L.map(mapContainerRef.current, {
+    const map = L.map(container, {
       center: [HOME_BASE.lat, HOME_BASE.lng],
-      zoom: 11,
-      minZoom: 7,
-      maxZoom: 18,
-      zoomControl: true,
+      zoom: 10,
+      minZoom: 6,
+      maxZoom: 19,
+      zoomControl: false,
       attributionControl: true,
+      tapHold: false,
     });
 
     const routeLayer = L.layerGroup().addTo(map);
@@ -616,24 +643,55 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
     gpsLayerRef.current = gpsLayer;
     markersLayerRef.current = markersLayer;
 
-    // Pause Follow Me when the user manually pans the map so it doesn't fight their finger
+    // Pause Follow Me when the user manually pans/zooms the map so it never fights their finger
     map.on('dragstart', () => {
       if (followMeRef.current) {
         followMeRef.current = false;
         setFollowMe(false);
       }
+      setSearchDropdownOpen(false);
+      setToolsMenuOpen(false);
     });
 
-    const handleResize = () => map.invalidateSize();
-    window.addEventListener('resize', handleResize);
-    const timer = setTimeout(() => map.invalidateSize(), 180);
+    map.on('click', () => {
+      setSearchDropdownOpen(false);
+      setToolsMenuOpen(false);
+    });
 
-    // Auto-request high-accuracy live GPS + continuous watchPosition as soon as Map tab opens
-    startLiveGpsTracking({ forceCenter: true, showToast: false });
+    // Automatically recalculate Leaflet viewport on tab open, screen rotation, or Galaxy Z Fold unfold
+    const safeInvalidate = () => {
+      try {
+        map.invalidateSize({ animate: false });
+      } catch {
+        // Ignore if unmounted mid-frame
+      }
+    };
+
+    window.addEventListener('resize', safeInvalidate);
+    window.addEventListener('orientationchange', safeInvalidate);
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        requestAnimationFrame(safeInvalidate);
+      });
+      resizeObserver.observe(container);
+    }
+
+    const t1 = setTimeout(safeInvalidate, 80);
+    const t2 = setTimeout(safeInvalidate, 280);
+    const t3 = setTimeout(safeInvalidate, 650);
+
+    // Start live GPS watch in the background so pulsing blue dot + GPS distances/store searches are ready
+    // without overriding the initial bird's-eye overview of all customers
+    startLiveGpsTracking({ forceCenter: false, enableFollow: false, showToast: false });
 
     return () => {
-      clearTimeout(timer);
-      window.removeEventListener('resize', handleResize);
+      clearTimeout(t1);
+      clearTimeout(t2);
+      clearTimeout(t3);
+      window.removeEventListener('resize', safeInvalidate);
+      window.removeEventListener('orientationchange', safeInvalidate);
+      resizeObserver?.disconnect();
       storeSearchAbortRef.current?.abort();
       if (gpsWatchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
         navigator.geolocation.clearWatch(gpsWatchIdRef.current);
@@ -693,25 +751,35 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
     }).addTo(gpsLayer);
   }, [userGps]);
 
-  // Fallback map framing ONLY if GPS is denied or unavailable (never silently overrides live GPS)
+  // Automatic Bird's-Eye "Fit Everyone" Overview on Load (shows all past, current & pending jobs + Home Base)
   useEffect(() => {
     const map = mapInstanceRef.current;
-    if (!map || hasAutoCenteredRef.current || hasGpsLockedOnceRef.current) return;
-    if (gpsStatus !== 'DENIED' && gpsStatus !== 'UNAVAILABLE') return;
+    if (!map || hasAutoCenteredRef.current) return;
     hasAutoCenteredRef.current = true;
-
-    const activePins = customerSummaries.filter((s) => s.mapStatus !== 'COMPLETED');
-    if (activePins.length === 0) {
-      map.setView([HOME_BASE.lat, HOME_BASE.lng], 11, { animate: false });
-      return;
-    }
 
     const pts: [number, number][] = [
       [HOME_BASE.lat, HOME_BASE.lng],
-      ...activePins.map((p): [number, number] => [p.lat, p.lng]),
+      ...customerSummaries.map((p): [number, number] => [p.lat, p.lng]),
     ];
-    map.fitBounds(L.latLngBounds(pts), { padding: [38, 38], maxZoom: 13 });
-  }, [gpsStatus, customerSummaries]);
+
+    requestAnimationFrame(() => {
+      try {
+        map.invalidateSize({ animate: false });
+        if (pts.length <= 1) {
+          map.setView([HOME_BASE.lat, HOME_BASE.lng], 11, { animate: false });
+          return;
+        }
+        map.fitBounds(L.latLngBounds(pts), {
+          paddingTopLeft: [24, 118],
+          paddingBottomRight: [68, 36],
+          maxZoom: 13,
+          animate: false,
+        });
+      } catch {
+        // Ignore if map unmounted
+      }
+    });
+  }, [customerSummaries]);
 
   // Compute live OSRM road route & draw polyline when in Plan Route mode (supports Jobs & Stores from GPS or Home Base)
   useEffect(() => {
@@ -1128,15 +1196,45 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
       });
     }
 
-    // 5. Customer & Jobsite Pins (Status Mode vs Money View + Plan Route stop badges)
+    // 5. Customer & Jobsite Pins (Status Mode vs Money View + Spiderfy offset for overlapping addresses + Plan Route badges)
+    const coordBucketCounts = new Map<string, number>();
+    const coordBucketCursor = new Map<string, number>();
+    visibleCustomerPins.forEach((item) => {
+      const key = `${item.lat.toFixed(4)},${item.lng.toFixed(4)}`;
+      coordBucketCounts.set(key, (coordBucketCounts.get(key) || 0) + 1);
+    });
+
     visibleCustomerPins.forEach((item) => {
       const { customer, mapStatus, isActiveInProgress, isExteriorJob, financials, lat, lng } = item;
       const stopId = `cust-${customer.id}`;
       const meta = JOB_MAP_STATUS_META[mapStatus];
+      const pinColor = isActiveInProgress ? '#22c55e' : meta.color;
       const isSelected = selectedPin?.kind === 'CUSTOMER' && selectedPin.customerId === customer.id;
       const isNearbyNeighbor = nearbyCustomerIdSet.has(customer.id);
       const routeStopOrder = planRouteMode ? plannedStopIndexById.get(stopId) : undefined;
       const extWx = isExteriorJob ? exteriorWeatherByCustId[customer.id] : undefined;
+
+      // Pixel-space spiderfy offset when 2+ pins share the exact same street/complex coordinates
+      // Keeps every pin cleanly separated & individually tappable at BOTH county bird's-eye and street zoom!
+      const bucketKey = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+      const bucketTotal = coordBucketCounts.get(bucketKey) || 1;
+      const bucketIdx = coordBucketCursor.get(bucketKey) || 0;
+      coordBucketCursor.set(bucketKey, bucketIdx + 1);
+
+      let offsetX = 0;
+      let offsetY = 0;
+      if (bucketTotal === 2) {
+        offsetY = bucketIdx === 0 ? -16 : 16;
+      } else if (bucketTotal > 2) {
+        const angle = -Math.PI / 2 + (2 * Math.PI * bucketIdx) / bucketTotal;
+        const ringScale = 1 + Math.floor(bucketIdx / 8) * 0.55;
+        offsetX = Math.round(Math.cos(angle) * 30 * ringScale);
+        offsetY = Math.round(Math.sin(angle) * 24 * ringScale);
+      }
+      const pinTransform =
+        offsetX === 0 && offsetY === 0
+          ? 'translate(-50%,-50%)'
+          : `translate(calc(-50% + ${offsetX}px), calc(-50% + ${offsetY}px))`;
 
       const weatherDotHtml = extWx
         ? (() => {
@@ -1175,14 +1273,14 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
         }
 
         html = `
-          <div style="
+          <div data-customer-map-pin="${customer.id}" data-pin-status="${mapStatus}" data-pin-color="${moneyColor}" style="
             display:inline-flex;align-items:center;gap:4px;
             background:#0f172a;color:#f8fafc;
             border:2px solid ${routeStopOrder !== undefined ? '#38bdf8' : isSelected ? '#ffffff' : isNearbyNeighbor ? '#38bdf8' : moneyColor};
             border-radius:9999px;padding:3px 8px;
             font-size:10px;font-weight:900;white-space:nowrap;
             box-shadow:${pinShadow};
-            transform:translate(-50%,-50%);
+            transform:${pinTransform};
           ">
             ${routeBadgeHtml}
             <span style="width:7px;height:7px;border-radius:50%;background:${moneyColor};display:inline-block;flex-shrink:0;"></span>
@@ -1196,17 +1294,17 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
           ? `<span style="width:6px;height:6px;border-radius:50%;background:#22c55e;box-shadow:0 0 6px #22c55e;display:inline-block;"></span>`
           : '';
         html = `
-          <div style="
+          <div data-customer-map-pin="${customer.id}" data-pin-status="${mapStatus}" data-pin-color="${pinColor}" style="
             display:inline-flex;align-items:center;gap:4px;
             background:#111319;color:#f8fafc;
-            border:2px solid ${routeStopOrder !== undefined ? '#38bdf8' : isSelected ? '#ffffff' : isNearbyNeighbor ? '#38bdf8' : meta.color};
+            border:2px solid ${routeStopOrder !== undefined ? '#38bdf8' : isSelected ? '#ffffff' : isNearbyNeighbor ? '#38bdf8' : pinColor};
             border-radius:9999px;padding:3px 8px;
             font-size:10.5px;font-weight:800;white-space:nowrap;
             box-shadow:${pinShadow};
-            transform:translate(-50%,-50%);
+            transform:${pinTransform};
           ">
             ${routeBadgeHtml}
-            <span style="width:9px;height:9px;border-radius:50%;background:${meta.color};border:1.5px solid #ffffff;display:inline-block;flex-shrink:0;"></span>
+            <span style="width:9px;height:9px;border-radius:50%;background:${pinColor};border:1.5px solid #ffffff;display:inline-block;flex-shrink:0;"></span>
             <span>${escapeHtml(shortName)}</span>
             ${weatherDotHtml}
             ${activeDot}
@@ -1230,7 +1328,7 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
             ? 950
             : isNearbyNeighbor
             ? 820
-            : 500,
+            : 500 + bucketIdx,
       }).addTo(markersLayer);
 
       marker.on('click', () => {
@@ -1247,6 +1345,8 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
           });
           return;
         }
+        setSearchPanelOpen(false);
+        setToolsMenuOpen(false);
         setSelectedPin({ kind: 'CUSTOMER', customerId: customer.id });
       });
     });
@@ -1448,6 +1548,7 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
   // Search dropdown selection handler
   const handleSelectSearchResult = (res: PlaceSearchResult) => {
     setSearchDropdownOpen(false);
+    setSearchPanelOpen(false);
     setSearchQuery(res.name);
     followMeRef.current = false;
     setFollowMe(false);
@@ -1486,6 +1587,7 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
     const q = searchQuery.trim();
     if (q.length < 2) return;
     await handleFindNearestStores(q, null);
+    setSearchPanelOpen(false);
   };
 
   // Silent background mileage trigger when opening Google Maps (zero popups/toasts)
@@ -1498,10 +1600,20 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
     });
   };
 
-  // Map navigation actions
+  // Map navigation & thumb-friendly zoom actions
+  const handleZoomIn = () => {
+    mapInstanceRef.current?.zoomIn();
+  };
+
+  const handleZoomOut = () => {
+    mapInstanceRef.current?.zoomOut();
+  };
+
   const handleCenterHomeBase = () => {
     followMeRef.current = false;
     setFollowMe(false);
+    setSearchPanelOpen(false);
+    setToolsMenuOpen(false);
     mapInstanceRef.current?.setView([HOME_BASE.lat, HOME_BASE.lng], 12, { animate: true });
     setSelectedPin({ kind: 'HOME' });
   };
@@ -1511,6 +1623,9 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
     if (!map) return;
     followMeRef.current = false;
     setFollowMe(false);
+    setSearchPanelOpen(false);
+    setToolsMenuOpen(false);
+    map.invalidateSize({ animate: false });
     const pts: [number, number][] = [[HOME_BASE.lat, HOME_BASE.lng]];
     if (userGps) {
       pts.push([userGps.lat, userGps.lng]);
@@ -1527,7 +1642,12 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
       map.setView(MAP_DEFAULT_CENTER, MAP_DEFAULT_ZOOM, { animate: true });
       return;
     }
-    map.fitBounds(L.latLngBounds(pts), { padding: [36, 36], maxZoom: 13 });
+    map.fitBounds(L.latLngBounds(pts), {
+      paddingTopLeft: [24, 118],
+      paddingBottomRight: [68, 36],
+      maxZoom: 13,
+      animate: true,
+    });
   };
 
   // Re-geocode a specific customer manually
@@ -1610,419 +1730,600 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
   };
 
   return (
-    <div className="space-y-3 pb-24">
-      {/* Top Dispatch Controls, Nearest Store Finder & Status Filters */}
-      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-3 shadow-sm space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm sm:text-base font-black uppercase tracking-wide text-[var(--accent)] flex items-center gap-1.5">
-              <span>🗺️</span>
-              <span>Jobsite Map &amp; Dispatch</span>
-            </h2>
-            <p className="text-[10px] text-[var(--text-muted)]">
-              {gpsStatus === 'ACTIVE' && userGps ? (
-                <span className="text-sky-400 font-bold">
-                  📍 Live GPS Tracking {followMe ? '• Following' : '• Ready'}
-                </span>
-              ) : gpsStatus === 'REQUESTING' ? (
-                <span className="text-sky-300 font-bold">📍 Acquiring Live GPS…</span>
-              ) : (
-                <span className="text-amber-400 font-bold">⚠️ GPS Off — Showing Home Base</span>
-              )}
-              <span className="ml-2">• Home: {HOME_BASE.address}</span>
-              {isGeocodingCount > 0 && (
-                <span className="ml-2 text-amber-400 font-bold">
-                  • Locating {isGeocodingCount} address{isGeocodingCount > 1 ? 'es' : ''}…
-                </span>
-              )}
-            </p>
-          </div>
+    <div
+      data-fullscreen-map="true"
+      className="relative flex-1 w-full h-full min-h-0 overflow-hidden bg-[#0b0d12]"
+      style={{ overscrollBehavior: 'none', touchAction: 'none' }}
+    >
+      {/* Full-Screen Interactive OpenStreetMap Canvas (touch-action: none locks pan/pinch-zoom to map) */}
+      <div
+        ref={mapContainerRef}
+        data-map-canvas="true"
+        className="absolute inset-0 w-full h-full z-0"
+        style={{ touchAction: 'none' }}
+      />
 
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setMapStyle((prev) => (prev === 'dark' ? 'street' : 'dark'))}
-              className="px-2.5 py-1.5 rounded-lg text-[10px] font-bold bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
-              title="Toggle Dark / Street OpenStreetMap tiles"
-            >
-              {mapStyle === 'dark' ? '🌙 Dark OSM' : '☀️ Street OSM'}
-            </button>
-            <button
-              type="button"
-              onClick={handleCenterHomeBase}
-              className="px-2.5 py-1.5 rounded-lg text-[10px] font-bold bg-[var(--surface-subtle)] border border-[var(--border)] text-amber-300 hover:border-amber-400 cursor-pointer"
-            >
-              🏠 Base
-            </button>
-            <button
-              type="button"
-              onClick={handleFitAllPins}
-              className="px-2.5 py-1.5 rounded-lg text-[10px] font-bold bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
-            >
-              ⤢ Fit All
-            </button>
-          </div>
-        </div>
-
-        {/* Compact "Find Nearest Store" Search Bar + Preset Chips (Overpass API + Nominatim fallback) */}
-        <div ref={searchBoxRef} className="space-y-1.5" data-store-finder="true">
-          <div className="relative">
-            <form onSubmit={handleSearchSubmit} className="flex items-center gap-1.5">
-              <div className="relative flex-1 flex items-center">
-                <span className="pointer-events-none absolute left-3 text-sm text-orange-400">
-                  🏪
-                </span>
-                <input
-                  type="text"
-                  inputMode="search"
-                  enterKeyHint="search"
-                  value={searchQuery}
-                  onFocus={() => setSearchDropdownOpen(true)}
-                  onChange={(e) => {
-                    setSearchQuery(e.target.value);
-                    setSearchDropdownOpen(true);
-                  }}
-                  placeholder="Find nearest store (Sherwin-Williams, Menards, Ace) or client…"
-                  aria-label="Find nearest store"
-                  className="w-full bg-[var(--bg)] border border-[var(--border)] focus:border-orange-400 text-[var(--text)] rounded-xl pl-9 pr-8 py-2 text-xs font-semibold outline-none shadow-inner"
-                />
-                {searchQuery.trim().length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery('');
-                      setNominatimResults([]);
-                      setSearchDropdownOpen(false);
-                    }}
-                    aria-label="Clear search"
-                    className="absolute right-2 px-1.5 py-0.5 rounded-md text-xs font-bold text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
-                  >
-                    ✕
-                  </button>
-                )}
-              </div>
-              <button
-                type="submit"
-                disabled={isFindingStores || searchQuery.trim().length < 2}
-                className="px-3 py-2 rounded-xl bg-orange-500 hover:bg-orange-400 disabled:opacity-50 text-slate-950 text-xs font-black whitespace-nowrap shadow cursor-pointer transition-all active:scale-95"
-              >
-                {isFindingStores ? 'Finding…' : 'Find'}
-              </button>
-            </form>
-
-            {/* Instant Search Dropdown for Clients / Addresses */}
-            {searchDropdownOpen && searchQuery.trim().length >= 2 && (
-              <div
-                data-search-dropdown="true"
-                className="absolute left-0 right-0 top-full mt-1.5 z-[600] bg-[#101218] border border-sky-500/40 rounded-xl shadow-2xl overflow-hidden divide-y divide-slate-800/80"
-              >
-                <button
-                  type="button"
-                  onClick={() => handleFindNearestStores(searchQuery, null)}
-                  className="w-full px-3 py-2 text-left bg-orange-500/10 hover:bg-orange-500/20 flex items-center justify-between gap-2 cursor-pointer"
-                >
-                  <span className="text-[11px] font-extrabold text-orange-300 truncate">
-                    🏪 Find nearest &ldquo;{searchQuery.trim()}&rdquo; within 25 mi of{' '}
-                    {userGps ? 'my GPS' : 'Home Base'}
-                  </span>
-                  <span className="text-[10px] font-black text-orange-400 shrink-0">Go →</span>
-                </button>
-                {combinedSearchResults.length > 0 ? (
-                  combinedSearchResults.map((res) => {
-                    const est = userGps
-                      ? estimateDriveBetween(userGps.lat, userGps.lng, res.lat, res.lng)
-                      : estimateDriveFromBase(res.lat, res.lng);
-                    const badgeIcon =
-                      res.source === 'CUSTOMER' ? '📍' : res.source === 'SUPPLY' ? '🎨' : '🔎';
-                    return (
-                      <button
-                        key={res.id}
-                        type="button"
-                        onClick={() => handleSelectSearchResult(res)}
-                        className="w-full px-3 py-2 text-left hover:bg-slate-800/90 flex items-center justify-between gap-2 transition-colors cursor-pointer"
-                      >
-                        <div className="flex items-start gap-2 min-w-0">
-                          <span className="text-sm mt-0.5 shrink-0">{badgeIcon}</span>
-                          <div className="min-w-0">
-                            <div className="text-xs font-extrabold text-white truncate">
-                              {res.name}
-                            </div>
-                            <div className="text-[10px] text-slate-400 truncate">
-                              {res.address}
-                            </div>
-                          </div>
-                        </div>
-                        <div className="text-right shrink-0">
-                          <div className="text-[10.5px] font-extrabold text-sky-300">
-                            {est.oneWayMiles.toFixed(1)} mi
-                          </div>
-                          <div className="text-[9px] text-slate-400">~{est.etaMinutes} min</div>
-                        </div>
-                      </button>
-                    );
-                  })
-                ) : (
-                  isSearching && (
-                    <div className="px-3 py-2 text-[11px] text-slate-400">
-                      Searching local matches…
-                    </div>
-                  )
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* One-Tap Nearest Store Preset Chips + Clear Stores */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5" data-store-chips="true">
-            {NEAREST_STORE_PRESETS.map((preset) => {
-              const active = activeStorePreset === preset.id && nearbyStores.length > 0;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  disabled={isFindingStores}
-                  onClick={() => {
-                    setSearchQuery(preset.query);
-                    handleFindNearestStores(preset.query, preset.id);
-                  }}
-                  className={`px-2.5 py-1.5 rounded-full text-[10.5px] font-extrabold border whitespace-nowrap cursor-pointer transition-all active:scale-95 flex items-center gap-1 shrink-0 ${
-                    active
-                      ? 'bg-orange-500 text-slate-950 border-orange-400 shadow'
-                      : 'bg-[var(--bg)] text-[var(--text)] border-orange-500/35 hover:border-orange-400'
-                  }`}
-                >
-                  <span>{preset.icon}</span>
-                  <span>{preset.label}</span>
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              onClick={handleClearStores}
-              disabled={nearbyStores.length === 0 && !storeSearchSummary && !isFindingStores}
-              className={`px-2.5 py-1.5 rounded-full text-[10.5px] font-extrabold border whitespace-nowrap transition-all shrink-0 ${
-                nearbyStores.length > 0 || storeSearchSummary
-                  ? 'bg-rose-500/15 border-rose-500/50 text-rose-300 hover:bg-rose-500/25 cursor-pointer active:scale-95'
-                  : 'bg-[var(--bg)] border-[var(--border)] text-[var(--text-muted)] opacity-50 cursor-not-allowed'
-              }`}
-            >
-              ✕ Clear Stores
-            </button>
-          </div>
-
-          {(isFindingStores || storeSearchSummary) && (
-            <div className="text-[10px] font-bold text-orange-300 flex items-center justify-between gap-2 px-0.5">
-              <span>
-                {isFindingStores
-                  ? `🔎 Searching OpenStreetMap within ${STORE_SEARCH_RADIUS_MILES} mi of ${
-                      userGps ? 'your GPS' : '2119 Barton Ave'
-                    }…`
-                  : `🟠 ${storeSearchSummary}`}
-              </span>
-            </div>
-          )}
-        </div>
-
-        {/* Mode & Layer Toggle Row */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {/* Status vs Money View segmented toggle */}
-          <div className="inline-flex rounded-xl bg-[var(--bg)] border border-[var(--border)] p-0.5">
-            <button
-              type="button"
-              onClick={() => setMoneyView(false)}
-              className={`px-2.5 py-1.5 rounded-lg text-[10px] sm:text-[11px] font-extrabold transition-all cursor-pointer ${
-                !moneyView
-                  ? 'bg-[var(--accent)] text-white shadow'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-              }`}
-            >
-              📍 Status Pins
-            </button>
-            <button
-              type="button"
-              onClick={() => setMoneyView(true)}
-              className={`px-2.5 py-1.5 rounded-lg text-[10px] sm:text-[11px] font-extrabold transition-all cursor-pointer ${
-                moneyView
-                  ? 'bg-emerald-500 text-slate-950 shadow'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-              }`}
-            >
-              💵 Money View
-            </button>
-          </div>
-
-          {/* Plan Day Route Mode Toggle */}
+      {/* Compact Floating Top Bar: Collapsible Search Pill + Live Counter + Quick Filter Pills */}
+      <div className="absolute top-2 left-2 right-2 z-[460] pointer-events-none flex flex-col gap-1.5">
+        {/* Row 1: Collapsible Search Toggle + Live Customer Counter + Tools Menu */}
+        <div className="flex items-center gap-1.5 pointer-events-auto">
           <button
             type="button"
+            data-search-toggle-btn="true"
+            aria-expanded={searchPanelOpen}
             onClick={() => {
-              setPlanRouteMode((prev) => {
+              setToolsMenuOpen(false);
+              setSearchPanelOpen((prev) => {
                 const next = !prev;
                 if (next) {
-                  setSelectedPin(null);
-                  if (userGps) {
-                    setRouteStartMode('GPS');
-                  }
+                  setTimeout(() => searchInputRef.current?.focus(), 40);
+                } else {
+                  setSearchDropdownOpen(false);
                 }
                 return next;
               });
             }}
-            className={`px-2.5 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-extrabold border transition-all cursor-pointer flex items-center gap-1.5 active:scale-95 ${
-              planRouteMode
-                ? 'bg-sky-500 text-slate-950 border-sky-400 shadow'
-                : 'bg-[var(--bg)] border-sky-500/45 text-sky-300 hover:border-sky-400'
+            className={`h-9 px-3 rounded-full border backdrop-blur-md shadow-lg text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer transition-all active:scale-95 shrink-0 ${
+              searchPanelOpen
+                ? 'bg-orange-500 text-slate-950 border-orange-300'
+                : nearbyStores.length > 0
+                ? 'bg-[#101218]/92 text-orange-300 border-orange-400/70 hover:border-orange-300'
+                : 'bg-[#101218]/90 text-slate-100 border-slate-700/90 hover:border-[var(--accent)]'
             }`}
           >
-            <span>🛣️</span>
-            <span>
-              Plan Route{plannedStops.length > 0 ? ` (${plannedStops.length})` : ''}
+            <span>{searchPanelOpen ? '✕' : '🔍'}</span>
+            <span className="truncate max-w-[130px] sm:max-w-[200px]">
+              {searchPanelOpen
+                ? 'Close Search'
+                : nearbyStores.length > 0
+                ? `${nearbyStores.length} Stores Found`
+                : 'Find Store / Client'}
             </span>
           </button>
 
-          {/* Saved Supply Pins Overlay Toggle */}
+          {/* Live Customer Counter Pill */}
+          <div
+            data-map-customer-counter="true"
+            className="h-9 px-3 rounded-full bg-[#101218]/88 backdrop-blur-md border border-slate-700/80 shadow-lg flex items-center gap-1.5 min-w-0 flex-1 sm:flex-initial"
+          >
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                gpsStatus === 'ACTIVE' && userGps
+                  ? 'bg-sky-400 shadow-[0_0_6px_#38bdf8]'
+                  : gpsStatus === 'REQUESTING'
+                  ? 'bg-sky-300 animate-pulse'
+                  : 'bg-amber-400'
+              }`}
+              title={
+                gpsStatus === 'ACTIVE' && userGps
+                  ? 'Live GPS Active'
+                  : gpsStatus === 'REQUESTING'
+                  ? 'Acquiring Live GPS…'
+                  : 'GPS Off — Home Base Reference'
+              }
+            />
+            <span className="text-[10.5px] sm:text-[11px] font-extrabold text-slate-100 truncate tabular-nums">
+              Showing {visibleCustomerPins.length} of {filterCounts.everyone} Customers
+            </span>
+            {isGeocodingCount > 0 && (
+              <span className="text-[9.5px] font-bold text-amber-300 shrink-0 hidden sm:inline">
+                • Locating {isGeocodingCount}…
+              </span>
+            )}
+          </div>
+
+          {/* Compact Map Tools & Layers Drawer Toggle */}
           <button
             type="button"
-            onClick={() => setShowSupplyLayer((prev) => !prev)}
-            className={`px-2.5 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-extrabold border transition-all cursor-pointer flex items-center gap-1.5 ${
-              showSupplyLayer
-                ? 'bg-amber-500/20 border-amber-400 text-amber-300'
-                : 'bg-[var(--bg)] border-[var(--border)] text-[var(--text-muted)]'
+            data-map-tools-toggle="true"
+            aria-label="Map Layers & Tools"
+            aria-expanded={toolsMenuOpen}
+            onClick={() => {
+              setSearchPanelOpen(false);
+              setSearchDropdownOpen(false);
+              setToolsMenuOpen((prev) => !prev);
+            }}
+            className={`relative h-9 px-2.5 sm:px-3 rounded-full border backdrop-blur-md shadow-lg text-[11px] font-extrabold flex items-center gap-1 cursor-pointer transition-all active:scale-95 shrink-0 ${
+              toolsMenuOpen || planRouteMode || moneyView
+                ? 'bg-[var(--accent)] text-[var(--accent-contrast)] border-white/60'
+                : 'bg-[#101218]/90 text-slate-100 border-slate-700/90 hover:border-[var(--accent)]'
             }`}
           >
-            <span>🎨</span>
-            <span>Saved Stops ({allSupplyPins.length})</span>
-          </button>
-
-          {/* + Add Custom Pin Button */}
-          <button
-            type="button"
-            onClick={() => setAddPinModalOpen(true)}
-            className="px-2.5 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-extrabold bg-[var(--accent-secondary)] text-white shadow hover:opacity-95 active:scale-95 transition-all cursor-pointer"
-          >
-            + Add Custom Pin
+            <span>⚙️</span>
+            <span className="hidden sm:inline">Tools</span>
+            {(planRouteMode || moneyView || showSupplyLayer) && !toolsMenuOpen && (
+              <span className="w-2 h-2 rounded-full bg-sky-400 border border-slate-950" />
+            )}
           </button>
         </div>
 
-        {/* Status Filter Pills (All Active default; Completed Gray OFF by default) */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5" data-status-filters="true">
+        {/* Row 2: Quick Filter Toggle Pills (Everyone default + Active & Scheduled + Leads + Completed) */}
+        <div
+          className="flex items-center gap-1.5 overflow-x-auto krueger-no-scrollbar pointer-events-auto pb-0.5"
+          data-status-filters="true"
+        >
           <button
             type="button"
-            onClick={() => setStatusFilter('ALL_ACTIVE')}
-            className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold border whitespace-nowrap cursor-pointer transition-all ${
-              statusFilter === 'ALL_ACTIVE'
-                ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)]'
-                : 'bg-[var(--bg)] text-[var(--text-muted)] border-[var(--border)]'
+            data-filter-pill="EVERYONE"
+            onClick={() => setStatusFilter('EVERYONE')}
+            className={`px-2.5 py-1.5 rounded-full text-[10.5px] font-extrabold border whitespace-nowrap cursor-pointer shadow-md backdrop-blur-md transition-all active:scale-95 shrink-0 ${
+              statusFilter === 'EVERYONE'
+                ? 'bg-white text-slate-950 border-white'
+                : 'bg-[#101218]/88 text-slate-200 border-slate-700/90 hover:border-slate-500'
             }`}
           >
-            All Active ({activeJobsCount})
+            Everyone ({filterCounts.everyone})
           </button>
-          {(['UNQUOTED', 'QUOTED', 'SCHEDULED', 'COMPLETED'] as JobMapStatus[]).map((st) => {
-            const meta = JOB_MAP_STATUS_META[st];
-            const active = statusFilter === st;
-            return (
+
+          <button
+            type="button"
+            data-filter-pill="ACTIVE_SCHEDULED"
+            onClick={() =>
+              setStatusFilter((prev) =>
+                prev === 'ACTIVE_SCHEDULED' ? 'EVERYONE' : 'ACTIVE_SCHEDULED'
+              )
+            }
+            className="px-2.5 py-1.5 rounded-full text-[10.5px] font-extrabold border whitespace-nowrap cursor-pointer shadow-md backdrop-blur-md flex items-center gap-1.5 transition-all active:scale-95 shrink-0"
+            style={{
+              backgroundColor:
+                statusFilter === 'ACTIVE_SCHEDULED' ? '#22c55e' : 'rgba(16, 18, 24, 0.88)',
+              color: statusFilter === 'ACTIVE_SCHEDULED' ? '#052e16' : '#e2e8f0',
+              borderColor:
+                statusFilter === 'ACTIVE_SCHEDULED' ? '#4ade80' : 'rgba(51, 65, 85, 0.9)',
+            }}
+          >
+            <span
+              className="w-2 h-2 rounded-full inline-block shrink-0"
+              style={{
+                backgroundColor: statusFilter === 'ACTIVE_SCHEDULED' ? '#052e16' : '#22c55e',
+              }}
+            />
+            <span>Active &amp; Scheduled ({filterCounts.activeScheduled})</span>
+          </button>
+
+          <button
+            type="button"
+            data-filter-pill="LEADS"
+            onClick={() => setStatusFilter((prev) => (prev === 'LEADS' ? 'EVERYONE' : 'LEADS'))}
+            className="px-2.5 py-1.5 rounded-full text-[10.5px] font-extrabold border whitespace-nowrap cursor-pointer shadow-md backdrop-blur-md flex items-center gap-1.5 transition-all active:scale-95 shrink-0"
+            style={{
+              backgroundColor: statusFilter === 'LEADS' ? '#facc15' : 'rgba(16, 18, 24, 0.88)',
+              color: statusFilter === 'LEADS' ? '#1c1917' : '#e2e8f0',
+              borderColor: statusFilter === 'LEADS' ? '#fde047' : 'rgba(51, 65, 85, 0.9)',
+            }}
+          >
+            <span
+              className="w-2 h-2 rounded-full inline-block shrink-0"
+              style={{ backgroundColor: statusFilter === 'LEADS' ? '#1c1917' : '#facc15' }}
+            />
+            <span>Leads ({filterCounts.leads})</span>
+          </button>
+
+          <button
+            type="button"
+            data-filter-pill="COMPLETED"
+            onClick={() =>
+              setStatusFilter((prev) => (prev === 'COMPLETED' ? 'EVERYONE' : 'COMPLETED'))
+            }
+            className="px-2.5 py-1.5 rounded-full text-[10.5px] font-extrabold border whitespace-nowrap cursor-pointer shadow-md backdrop-blur-md flex items-center gap-1.5 transition-all active:scale-95 shrink-0"
+            style={{
+              backgroundColor: statusFilter === 'COMPLETED' ? '#818cf8' : 'rgba(16, 18, 24, 0.88)',
+              color: statusFilter === 'COMPLETED' ? '#0f172a' : '#e2e8f0',
+              borderColor: statusFilter === 'COMPLETED' ? '#a5b4fc' : 'rgba(51, 65, 85, 0.9)',
+            }}
+          >
+            <span
+              className="w-2 h-2 rounded-full inline-block shrink-0"
+              style={{ backgroundColor: statusFilter === 'COMPLETED' ? '#0f172a' : '#818cf8' }}
+            />
+            <span>Completed ({filterCounts.completed})</span>
+          </button>
+        </div>
+
+        {/* Collapsible Store & Client Search Panel (expands on tap, stays tucked away while panning) */}
+        {searchPanelOpen && (
+          <div
+            ref={searchBoxRef}
+            data-store-finder="true"
+            className="pointer-events-auto bg-[#101218]/96 backdrop-blur-md border border-orange-500/45 rounded-2xl p-2.5 shadow-2xl space-y-2 max-w-xl"
+          >
+            <div className="relative">
+              <form onSubmit={handleSearchSubmit} className="flex items-center gap-1.5">
+                <div className="relative flex-1 flex items-center">
+                  <span className="pointer-events-none absolute left-3 text-sm text-orange-400">
+                    🏪
+                  </span>
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    inputMode="search"
+                    enterKeyHint="search"
+                    value={searchQuery}
+                    onFocus={() => setSearchDropdownOpen(true)}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setSearchDropdownOpen(true);
+                    }}
+                    placeholder="Find nearest store (Sherwin-Williams, Menards) or client…"
+                    aria-label="Find nearest store"
+                    className="w-full bg-slate-950 border border-slate-700 focus:border-orange-400 text-slate-100 rounded-xl pl-9 pr-8 py-2 text-xs font-semibold outline-none shadow-inner"
+                  />
+                  {searchQuery.trim().length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setNominatimResults([]);
+                        setSearchDropdownOpen(false);
+                      }}
+                      aria-label="Clear search"
+                      className="absolute right-2 px-1.5 py-0.5 rounded-md text-xs font-bold text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="submit"
+                  disabled={isFindingStores || searchQuery.trim().length < 2}
+                  className="px-3 py-2 rounded-xl bg-orange-500 hover:bg-orange-400 disabled:opacity-50 text-slate-950 text-xs font-black whitespace-nowrap shadow cursor-pointer transition-all active:scale-95"
+                >
+                  {isFindingStores ? 'Finding…' : 'Find'}
+                </button>
+              </form>
+
+              {/* Instant Search Dropdown for Clients / Addresses */}
+              {searchDropdownOpen && searchQuery.trim().length >= 2 && (
+                <div
+                  data-search-dropdown="true"
+                  className="absolute left-0 right-0 top-full mt-1.5 z-[600] bg-[#101218] border border-sky-500/40 rounded-xl shadow-2xl overflow-hidden divide-y divide-slate-800/80 max-h-60 overflow-y-auto"
+                >
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await handleFindNearestStores(searchQuery, null);
+                      setSearchPanelOpen(false);
+                    }}
+                    className="w-full px-3 py-2 text-left bg-orange-500/10 hover:bg-orange-500/20 flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <span className="text-[11px] font-extrabold text-orange-300 truncate">
+                      🏪 Find nearest &ldquo;{searchQuery.trim()}&rdquo; within 25 mi of{' '}
+                      {userGps ? 'my GPS' : 'Home Base'}
+                    </span>
+                    <span className="text-[10px] font-black text-orange-400 shrink-0">Go →</span>
+                  </button>
+                  {combinedSearchResults.length > 0 ? (
+                    combinedSearchResults.map((res) => {
+                      const est = userGps
+                        ? estimateDriveBetween(userGps.lat, userGps.lng, res.lat, res.lng)
+                        : estimateDriveFromBase(res.lat, res.lng);
+                      const badgeIcon =
+                        res.source === 'CUSTOMER' ? '📍' : res.source === 'SUPPLY' ? '🎨' : '🔎';
+                      return (
+                        <button
+                          key={res.id}
+                          type="button"
+                          onClick={() => handleSelectSearchResult(res)}
+                          className="w-full px-3 py-2 text-left hover:bg-slate-800/90 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                        >
+                          <div className="flex items-start gap-2 min-w-0">
+                            <span className="text-sm mt-0.5 shrink-0">{badgeIcon}</span>
+                            <div className="min-w-0">
+                              <div className="text-xs font-extrabold text-white truncate">
+                                {res.name}
+                              </div>
+                              <div className="text-[10px] text-slate-400 truncate">
+                                {res.address}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className="text-[10.5px] font-extrabold text-sky-300">
+                              {est.oneWayMiles.toFixed(1)} mi
+                            </div>
+                            <div className="text-[9px] text-slate-400">~{est.etaMinutes} min</div>
+                          </div>
+                        </button>
+                      );
+                    })
+                  ) : (
+                    isSearching && (
+                      <div className="px-3 py-2 text-[11px] text-slate-400">
+                        Searching local matches…
+                      </div>
+                    )
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* One-Tap Nearest Store Preset Chips + Clear Stores */}
+            <div
+              className="flex items-center gap-1.5 overflow-x-auto krueger-no-scrollbar pb-0.5"
+              data-store-chips="true"
+            >
+              {NEAREST_STORE_PRESETS.map((preset) => {
+                const active = activeStorePreset === preset.id && nearbyStores.length > 0;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={isFindingStores}
+                    onClick={async () => {
+                      setSearchQuery(preset.query);
+                      await handleFindNearestStores(preset.query, preset.id);
+                      setSearchPanelOpen(false);
+                    }}
+                    className={`px-2.5 py-1.5 rounded-full text-[10.5px] font-extrabold border whitespace-nowrap cursor-pointer transition-all active:scale-95 flex items-center gap-1 shrink-0 ${
+                      active
+                        ? 'bg-orange-500 text-slate-950 border-orange-400 shadow'
+                        : 'bg-slate-950 text-slate-100 border-orange-500/35 hover:border-orange-400'
+                    }`}
+                  >
+                    <span>{preset.icon}</span>
+                    <span>{preset.label}</span>
+                  </button>
+                );
+              })}
               <button
-                key={st}
                 type="button"
-                onClick={() => setStatusFilter(active ? 'ALL_ACTIVE' : st)}
-                className="px-2.5 py-1 rounded-full text-[10px] font-extrabold border whitespace-nowrap cursor-pointer flex items-center gap-1.5 transition-all"
-                style={{
-                  backgroundColor: active ? meta.color : 'var(--bg)',
-                  color: active ? '#09090b' : st === 'COMPLETED' ? '#94a3b8' : 'var(--text)',
-                  borderColor: active ? meta.color : 'var(--border)',
-                }}
+                onClick={handleClearStores}
+                disabled={nearbyStores.length === 0 && !storeSearchSummary && !isFindingStores}
+                className={`px-2.5 py-1.5 rounded-full text-[10.5px] font-extrabold border whitespace-nowrap transition-all shrink-0 ${
+                  nearbyStores.length > 0 || storeSearchSummary
+                    ? 'bg-rose-500/15 border-rose-500/50 text-rose-300 hover:bg-rose-500/25 cursor-pointer active:scale-95'
+                    : 'bg-slate-950 border-slate-800 text-slate-500 opacity-50 cursor-not-allowed'
+                }`}
               >
-                <span
-                  className="w-2 h-2 rounded-full inline-block"
-                  style={{ backgroundColor: active ? '#09090b' : meta.color }}
-                />
+                ✕ Clear Stores
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Compact Map Tools Popover Drawer */}
+        {toolsMenuOpen && (
+          <div
+            data-map-tools-panel="true"
+            className="pointer-events-auto bg-[#101218]/96 backdrop-blur-md border border-slate-700 rounded-2xl p-2.5 shadow-2xl space-y-2 max-w-md self-end w-full sm:w-auto"
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              {/* Status vs Money View */}
+              <div className="inline-flex rounded-xl bg-slate-950 border border-slate-800 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setMoneyView(false)}
+                  className={`px-2.5 py-1.5 rounded-lg text-[10.5px] font-extrabold transition-all cursor-pointer ${
+                    !moneyView
+                      ? 'bg-[var(--accent)] text-[var(--accent-contrast)] shadow'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  📍 Status Pins
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMoneyView(true)}
+                  className={`px-2.5 py-1.5 rounded-lg text-[10.5px] font-extrabold transition-all cursor-pointer ${
+                    moneyView
+                      ? 'bg-emerald-500 text-slate-950 shadow'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  💵 Money View
+                </button>
+              </div>
+
+              {/* Dark / Street OSM */}
+              <button
+                type="button"
+                onClick={() => setMapStyle((prev) => (prev === 'dark' ? 'street' : 'dark'))}
+                className="px-2.5 py-1.5 rounded-xl text-[10.5px] font-extrabold bg-slate-950 border border-slate-700 text-slate-100 hover:border-[var(--accent)] cursor-pointer"
+              >
+                {mapStyle === 'dark' ? '🌙 Dark OSM' : '☀️ Street OSM'}
+              </button>
+
+              {/* Plan Day Route */}
+              <button
+                type="button"
+                onClick={() => {
+                  setToolsMenuOpen(false);
+                  setPlanRouteMode((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      setSelectedPin(null);
+                      if (userGps) {
+                        setRouteStartMode('GPS');
+                      }
+                    }
+                    return next;
+                  });
+                }}
+                className={`px-2.5 py-1.5 rounded-xl text-[10.5px] font-extrabold border transition-all cursor-pointer flex items-center gap-1 active:scale-95 ${
+                  planRouteMode
+                    ? 'bg-sky-500 text-slate-950 border-sky-400 shadow'
+                    : 'bg-slate-950 border-sky-500/45 text-sky-300 hover:border-sky-400'
+                }`}
+              >
+                <span>🛣️</span>
                 <span>
-                  {meta.label} ({statusCounts[st]})
+                  Plan Route{plannedStops.length > 0 ? ` (${plannedStops.length})` : ''}
                 </span>
               </button>
-            );
-          })}
-        </div>
 
-        {/* Money View Rollup Strip */}
-        {moneyView && (
-          <div className="grid grid-cols-3 gap-2 pt-1">
-            <div className="bg-[var(--bg)] border border-[var(--border)] rounded-xl p-2 text-center">
-              <div className="text-[9px] uppercase font-bold text-[var(--text-muted)]">
-                Visible Quoted
-              </div>
-              <div className="text-xs sm:text-sm font-black text-[var(--text)]">
-                ${moneyRollup.totalQuoted.toLocaleString()}
-              </div>
+              {/* Saved Supply Pins Layer */}
+              <button
+                type="button"
+                onClick={() => setShowSupplyLayer((prev) => !prev)}
+                className={`px-2.5 py-1.5 rounded-xl text-[10.5px] font-extrabold border transition-all cursor-pointer flex items-center gap-1 ${
+                  showSupplyLayer
+                    ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                    : 'bg-slate-950 border-slate-700 text-slate-300'
+                }`}
+              >
+                <span>🎨</span>
+                <span>Saved Stops ({allSupplyPins.length})</span>
+              </button>
+
+              {/* + Add Custom Pin */}
+              <button
+                type="button"
+                onClick={() => {
+                  setToolsMenuOpen(false);
+                  setAddPinModalOpen(true);
+                }}
+                className="px-2.5 py-1.5 rounded-xl text-[10.5px] font-extrabold bg-[var(--accent-secondary)] text-white shadow hover:opacity-95 active:scale-95 transition-all cursor-pointer"
+              >
+                + Add Custom Pin
+              </button>
             </div>
-            <div className="bg-[var(--bg)] border border-amber-500/40 rounded-xl p-2 text-center">
-              <div className="text-[9px] uppercase font-bold text-amber-300">
-                50% Deposits Owed
-              </div>
-              <div className="text-xs sm:text-sm font-black text-amber-400">
-                ${moneyRollup.totalDepositsOwed.toLocaleString()}
-              </div>
+            <div className="flex flex-wrap items-center gap-2.5 text-[9.5px] font-bold text-slate-400 pt-0.5 border-t border-slate-800/90">
+              <span className="flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-[#22c55e] inline-block" /> Active/Scheduled
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-[#facc15] inline-block" /> Pending/Lead
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-[#818cf8] inline-block" /> Completed
+              </span>
+              <span>🏠 2119 Barton Ave</span>
             </div>
-            <div className="bg-[var(--bg)] border border-rose-500/40 rounded-xl p-2 text-center">
-              <div className="text-[9px] uppercase font-bold text-rose-300">
-                Final Balances Owed
-              </div>
-              <div className="text-xs sm:text-sm font-black text-rose-400">
-                ${moneyRollup.totalBalancesOwed.toLocaleString()}
-              </div>
+          </div>
+        )}
+
+        {/* Compact Active Store Result Pill (when search bar is collapsed) */}
+        {!searchPanelOpen && (isFindingStores || storeSearchSummary) && (
+          <div className="pointer-events-auto self-start max-w-full bg-[#101218]/92 backdrop-blur-md border border-orange-500/50 rounded-full px-3 py-1 shadow-lg flex items-center gap-2 text-[10px] font-bold text-orange-300">
+            <span className="truncate">
+              {isFindingStores
+                ? `🔎 Finding stores within ${STORE_SEARCH_RADIUS_MILES} mi of ${
+                    userGps ? 'your GPS' : 'Home Base'
+                  }…`
+                : `🟠 ${storeSearchSummary}`}
+            </span>
+            {!isFindingStores && (
+              <button
+                type="button"
+                onClick={handleClearStores}
+                className="text-rose-300 hover:text-white font-black shrink-0 cursor-pointer"
+                aria-label="Clear store pins"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Compact Money View Rollup Strip (when Money View is toggled on) */}
+        {moneyView && !searchPanelOpen && !toolsMenuOpen && (
+          <div className="pointer-events-auto flex items-center gap-1.5 overflow-x-auto krueger-no-scrollbar">
+            <div className="bg-[#101218]/90 backdrop-blur-md border border-slate-700 rounded-full px-2.5 py-1 text-[10px] font-extrabold text-slate-200 whitespace-nowrap">
+              Quoted: ${moneyRollup.totalQuoted.toLocaleString()}
             </div>
+            <div className="bg-[#101218]/90 backdrop-blur-md border border-amber-500/45 rounded-full px-2.5 py-1 text-[10px] font-extrabold text-amber-300 whitespace-nowrap">
+              Deposits: ${moneyRollup.totalDepositsOwed.toLocaleString()}
+            </div>
+            <div className="bg-[#101218]/90 backdrop-blur-md border border-rose-500/45 rounded-full px-2.5 py-1 text-[10px] font-extrabold text-rose-300 whitespace-nowrap">
+              Balances: ${moneyRollup.totalBalancesOwed.toLocaleString()}
+            </div>
+          </div>
+        )}
+
+        {/* Compact GPS-Off Notice Pill with One-Tap Enable GPS Retry */}
+        {(gpsStatus === 'DENIED' || gpsStatus === 'UNAVAILABLE') &&
+          !gpsBannerDismissed &&
+          !searchPanelOpen &&
+          !toolsMenuOpen && (
+            <div
+              data-gps-off-banner="true"
+              className="pointer-events-auto self-start bg-[#1b1509]/92 backdrop-blur-md border border-amber-400/60 rounded-full pl-3 pr-1.5 py-1 flex items-center gap-2 shadow-lg max-w-full"
+            >
+              <span className="text-[10px] font-extrabold text-amber-200 truncate">
+                ⚠️ GPS Off — Using Home Base
+              </span>
+              <button
+                type="button"
+                data-enable-gps-btn="true"
+                onClick={() => startLiveGpsTracking({ forceCenter: true, showToast: true })}
+                className="px-2.5 py-1 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 text-[10px] font-black whitespace-nowrap cursor-pointer active:scale-95 shrink-0"
+              >
+                📍 Enable GPS
+              </button>
+              <button
+                type="button"
+                onClick={() => setGpsBannerDismissed(true)}
+                aria-label="Dismiss GPS notice"
+                className="px-1.5 py-0.5 text-amber-200/75 hover:text-amber-100 text-[10px] font-bold cursor-pointer shrink-0"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
+        {/* Plan Route Mode Instruction Pill */}
+        {planRouteMode && (
+          <div className="pointer-events-none self-start bg-slate-950/92 border border-sky-400/60 text-sky-200 px-3 py-1 rounded-full text-[10px] font-extrabold shadow-lg whitespace-nowrap">
+            🛣️ Tap jobs or stores in order ({plannedStops.length} selected)
           </div>
         )}
       </div>
 
-      {/* Clear "GPS Off — Showing Home Base" Banner with One-Tap Enable GPS Retry (Never silent!) */}
-      {(gpsStatus === 'DENIED' || gpsStatus === 'UNAVAILABLE') && (
-        <div
-          data-gps-off-banner="true"
-          className="bg-amber-500/15 border border-amber-400/60 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2.5 shadow-md"
+      {/* Large Thumb-Friendly Right-Side Map Controls (+, -, Fit All Pins, Home Base, Locate Me) */}
+      <div
+        data-map-right-controls="true"
+        className="absolute right-2.5 bottom-6 z-[455] flex flex-col items-end gap-2 pointer-events-auto"
+      >
+        {/* Zoom In (+) */}
+        <button
+          type="button"
+          data-map-zoom-in="true"
+          onClick={handleZoomIn}
+          aria-label="Zoom In"
+          title="Zoom In"
+          className="w-11 h-11 rounded-2xl bg-[#101218]/92 hover:bg-slate-900 backdrop-blur-md border border-slate-700/90 hover:border-[var(--accent)] text-white text-xl font-black flex items-center justify-center shadow-2xl cursor-pointer transition-all active:scale-95"
         >
-          <div className="min-w-0">
-            <div className="text-xs font-black text-amber-200 flex items-center gap-1.5">
-              <span>⚠️</span>
-              <span>GPS Off — Showing Home Base</span>
-            </div>
-            <p className="text-[10px] text-amber-100/80 mt-0.5">
-              {gpsStatus === 'DENIED'
-                ? 'Location permission was blocked. Enable GPS so distances and store searches use where you are right now.'
-                : 'Device GPS signal is unavailable right now. Tap Enable GPS to retry.'}
-            </p>
-          </div>
-          <button
-            type="button"
-            data-enable-gps-btn="true"
-            onClick={() => startLiveGpsTracking({ forceCenter: true, showToast: true })}
-            className="px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-black whitespace-nowrap shadow cursor-pointer transition-all active:scale-95 shrink-0"
-          >
-            📍 Enable GPS
-          </button>
-        </div>
-      )}
+          +
+        </button>
 
-      {/* Interactive Dark-Mode Map Container */}
-      <div className="relative rounded-2xl overflow-hidden border border-[var(--border)] shadow-2xl bg-[#0b0d12]">
-        <div
-          ref={mapContainerRef}
-          className="w-full h-[52vh] sm:h-[58vh] min-h-[340px] max-h-[600px] z-0"
-        />
+        {/* Zoom Out (-) */}
+        <button
+          type="button"
+          data-map-zoom-out="true"
+          onClick={handleZoomOut}
+          aria-label="Zoom Out"
+          title="Zoom Out"
+          className="w-11 h-11 rounded-2xl bg-[#101218]/92 hover:bg-slate-900 backdrop-blur-md border border-slate-700/90 hover:border-[var(--accent)] text-white text-xl font-black flex items-center justify-center shadow-2xl cursor-pointer transition-all active:scale-95"
+        >
+          −
+        </button>
 
-        {/* Plan Route Mode Banner Overlay */}
-        {planRouteMode && (
-          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-[450] bg-slate-950/90 border border-sky-400/60 text-sky-200 px-3 py-1.5 rounded-full text-[10px] font-extrabold shadow-lg whitespace-nowrap">
-            🛣️ Tap jobs or stores in order ({plannedStops.length} selected)
-          </div>
-        )}
+        {/* Fit All Pins (Bird's-Eye Overview) */}
+        <button
+          type="button"
+          data-map-fit-all="true"
+          onClick={handleFitAllPins}
+          aria-label="Fit All Pins"
+          title="Fit All Customer Pins"
+          className="h-11 px-3 rounded-2xl bg-[#101218]/92 hover:bg-slate-900 backdrop-blur-md border border-slate-700/90 hover:border-[var(--accent)] text-[var(--accent)] text-[11px] font-black flex items-center justify-center gap-1 shadow-2xl cursor-pointer transition-all active:scale-95"
+        >
+          <span className="text-sm leading-none">⤢</span>
+          <span className="hidden sm:inline">Fit All</span>
+        </button>
 
-        {/* Acquiring GPS status pill while first fix locks */}
-        {!planRouteMode && gpsStatus === 'REQUESTING' && !userGps && (
-          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-[450] bg-slate-950/90 border border-sky-400/50 text-sky-200 px-3 py-1.5 rounded-full text-[10px] font-bold shadow-lg whitespace-nowrap animate-pulse">
-            📍 Locking live device GPS…
-          </div>
-        )}
+        {/* Home Base Shortcut */}
+        <button
+          type="button"
+          data-map-home-btn="true"
+          onClick={handleCenterHomeBase}
+          aria-label="Center on Home Base"
+          title={`Home Base (${HOME_BASE.address})`}
+          className="w-11 h-11 rounded-2xl bg-[#101218]/92 hover:bg-slate-900 backdrop-blur-md border border-amber-500/50 hover:border-amber-400 text-amber-300 text-base flex items-center justify-center shadow-2xl cursor-pointer transition-all active:scale-95"
+        >
+          🏠
+        </button>
 
-        {/* Floating "Follow Me" / "Locate Me" Live GPS Toggle Button */}
+        {/* Locate Me / Follow Me Live GPS Toggle */}
         <button
           type="button"
           data-locate-me-btn="true"
@@ -2035,12 +2336,12 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
               : 'Center on My Live GPS & Follow Me'
           }
           aria-label={gpsStatus === 'ACTIVE' && followMe ? 'Follow Me' : 'Locate Me'}
-          className={`absolute bottom-7 right-3 z-[450] flex items-center gap-1.5 px-3 py-2 rounded-full border text-[11px] font-black shadow-2xl cursor-pointer transition-all active:scale-95 ${
+          className={`h-11 px-3 rounded-2xl border backdrop-blur-md text-[11px] font-black shadow-2xl cursor-pointer transition-all active:scale-95 flex items-center gap-1.5 ${
             gpsStatus === 'ACTIVE' && followMe
               ? 'bg-sky-500 text-slate-950 border-white shadow-sky-500/50'
               : gpsStatus === 'ACTIVE'
-              ? 'bg-slate-950/92 text-sky-300 border-sky-400 hover:bg-slate-900'
-              : 'bg-slate-950/92 text-amber-300 border-amber-400/70 hover:bg-slate-900'
+              ? 'bg-[#101218]/92 text-sky-300 border-sky-400 hover:bg-slate-900'
+              : 'bg-[#101218]/92 text-amber-300 border-amber-400/70 hover:bg-slate-900'
           }`}
         >
           <svg
@@ -2059,7 +2360,7 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
             <line x1="2" y1="12" x2="6" y2="12" />
             <line x1="18" y1="12" x2="22" y2="12" />
           </svg>
-          <span>
+          <span className="hidden sm:inline">
             {isLocatingGps && !userGps
               ? 'Locating…'
               : gpsStatus === 'ACTIVE' && followMe
@@ -2069,11 +2370,11 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
         </button>
       </div>
 
-      {/* Multi-Stop "Plan Day Route" Card (Defaults to starting from My Current GPS Location) */}
+      {/* Floating Bottom Sheet: Multi-Stop "Plan Day Route" Card */}
       {planRouteMode && (
         <div
           data-plan-route-card="true"
-          className="bg-[#101218] border border-sky-500/45 rounded-2xl p-3.5 shadow-xl space-y-2.5"
+          className="absolute bottom-2 left-2 right-16 sm:right-auto sm:w-[420px] max-h-[54%] overflow-y-auto z-[500] bg-[#101218]/96 backdrop-blur-md border border-sky-500/50 rounded-2xl p-3.5 shadow-2xl space-y-2.5"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
@@ -2118,6 +2419,7 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
                 } else {
                   startLiveGpsTracking({
                     forceCenter: false,
+                    enableFollow: false,
                     switchRouteStartToGps: true,
                     showToast: true,
                   });
@@ -2256,11 +2558,11 @@ export const JobsiteMapView: React.FC<JobsiteMapViewProps> = ({
         </div>
       )}
 
-      {/* Clean Action Bottom Card (rendered cleanly below map when not in Plan Route mode) */}
+      {/* Floating Bottom Action Sheet (rendered over bottom edge of map when a pin is tapped) */}
       {!planRouteMode && selectedPin && (
         <div
           data-selected-pin-card="true"
-          className="bg-[#101218] border border-[var(--border)] rounded-2xl p-3.5 shadow-xl"
+          className="absolute bottom-2 left-2 right-16 sm:right-auto sm:w-[420px] max-h-[56%] overflow-y-auto z-[500] bg-[#101218]/96 backdrop-blur-md border border-[var(--border)] rounded-2xl p-3.5 shadow-2xl"
         >
           {/* CUSTOMER PIN CARD */}
           {selectedCustomerItem && (() => {

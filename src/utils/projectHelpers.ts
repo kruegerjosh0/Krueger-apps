@@ -719,12 +719,16 @@ export function deepCloneDocumentSnapshot(
     showLaborTotal: snap.showLaborTotal ?? true,
     showOverallTotal: snap.showOverallTotal ?? false,
     matsIncluded: snap.matsIncluded ?? false,
+    customerSuppliedPaint: Boolean(snap.customerSuppliedPaint),
+    customerSuppliedSupplies: Boolean(snap.customerSuppliedSupplies),
     internalNotes: snap.internalNotes || '',
     paintRate: snap.paintRate || '1.00',
     repairRate: Number(snap.repairRate) || 75,
     disc: Number(snap.disc) || 0,
     discType: snap.discType || 'PCT',
     discLabel: snap.discLabel || '',
+    taxRate: Number(snap.taxRate) || 0,
+    paymentTerms: snap.paymentTerms || '',
     matVal: Number(snap.matVal) || 0,
     sunVal: Number(snap.sunVal) || 0,
     depo: Number(snap.depo) || 0,
@@ -745,12 +749,16 @@ export function createBlankDocumentSnapshot(defaultRepairRate = 75): ProjectDocu
     showLaborTotal: true,
     showOverallTotal: false,
     matsIncluded: false,
+    customerSuppliedPaint: false,
+    customerSuppliedSupplies: false,
     internalNotes: '',
     paintRate: '1.00',
     repairRate: defaultRepairRate || 75,
     disc: 0,
     discType: 'PCT',
     discLabel: '',
+    taxRate: 0,
+    paymentTerms: '',
     matVal: 0,
     sunVal: 0,
     depo: 0,
@@ -774,12 +782,16 @@ export function getEstimateSnapshot(job: JobProject): ProjectDocumentSnapshot {
     showLaborTotal: job.showLaborTotal ?? true,
     showOverallTotal: job.showOverallTotal ?? false,
     matsIncluded: job.matsIncluded ?? false,
+    customerSuppliedPaint: Boolean(job.customerSuppliedPaint),
+    customerSuppliedSupplies: Boolean(job.customerSuppliedSupplies),
     internalNotes: job.internalNotes || '',
     paintRate: job.paintRate || '1.00',
     repairRate: Number(job.repairRate) || 75,
     disc: Number(job.disc) || 0,
     discType: job.discType || 'PCT',
     discLabel: job.discLabel || '',
+    taxRate: Number(job.taxRate) || 0,
+    paymentTerms: job.paymentTerms || '',
     matVal: Number(job.matVal) || 0,
     sunVal: Number(job.sunVal) || 0,
     depo: Number(job.depo) || 0,
@@ -822,6 +834,8 @@ export interface SnapshotTotals {
   discountAmount: number;
   matCost: number;
   sundriesCost: number;
+  taxRate: number;
+  taxAmount: number;
   grossTotal: number;
   totalPaid: number;
   balanceDue: number;
@@ -865,7 +879,10 @@ export function computeSnapshotTotals(
     }
   }
   const sundriesCost = snap.matsIncluded ? 0 : Math.round(parseFloat(String(snap.sunVal)) || 0);
-  const grossTotal = Math.round(finalLabor + repairLaborTotal + matCost + sundriesCost);
+  const preTaxTotal = Math.round(finalLabor + repairLaborTotal + matCost + sundriesCost);
+  const taxRate = Math.max(0, parseFloat(String(snap.taxRate)) || 0);
+  const taxAmount = taxRate > 0 ? Math.round(Math.max(0, preTaxTotal) * (taxRate / 100)) : 0;
+  const grossTotal = Math.round(preTaxTotal + taxAmount);
 
   let totalPaid = 0;
   if (snap.payments && snap.payments.length > 0) {
@@ -883,6 +900,8 @@ export function computeSnapshotTotals(
     discountAmount,
     matCost,
     sundriesCost,
+    taxRate,
+    taxAmount,
     grossTotal,
     totalPaid,
     balanceDue,
@@ -909,12 +928,16 @@ export function applySnapshotToJobForPdf(
     showLaborTotal: snap.showLaborTotal,
     showOverallTotal: snap.showOverallTotal,
     matsIncluded: snap.matsIncluded,
+    customerSuppliedPaint: Boolean(snap.customerSuppliedPaint),
+    customerSuppliedSupplies: Boolean(snap.customerSuppliedSupplies),
     internalNotes: snap.internalNotes || '',
     paintRate: snap.paintRate,
     repairRate: snap.repairRate,
     disc: snap.disc,
     discType: snap.discType,
     discLabel: snap.discLabel,
+    taxRate: Number(snap.taxRate) || 0,
+    paymentTerms: snap.paymentTerms || '',
     matVal: snap.matVal,
     sunVal: snap.sunVal,
     depo: snap.depo,
@@ -948,12 +971,16 @@ export function duplicateJobProject(source: JobProject): JobProject {
     showLaborTotal: estCopy.showLaborTotal,
     showOverallTotal: estCopy.showOverallTotal,
     matsIncluded: estCopy.matsIncluded,
+    customerSuppliedPaint: Boolean(estCopy.customerSuppliedPaint),
+    customerSuppliedSupplies: Boolean(estCopy.customerSuppliedSupplies),
     internalNotes: estCopy.internalNotes || '',
     paintRate: estCopy.paintRate,
     repairRate: estCopy.repairRate,
     disc: estCopy.disc,
     discType: estCopy.discType,
     discLabel: estCopy.discLabel,
+    taxRate: Number(estCopy.taxRate) || 0,
+    paymentTerms: estCopy.paymentTerms || '',
     matVal: estCopy.matVal,
     sunVal: estCopy.sunVal,
     depo: 0,

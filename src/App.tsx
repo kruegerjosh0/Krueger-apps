@@ -86,7 +86,7 @@ import { CloudSyncAccountProps, CloudSyncState } from './components/CloudSyncAcc
 // Modals
 import { CustomerModal } from './components/modals/CustomerModal';
 import { FolderViewModal } from './components/modals/FolderViewModal';
-import { JobModal } from './components/modals/JobModal';
+import { JobModal, CustomerContactPatch } from './components/modals/JobModal';
 import { TaxReportModal } from './components/modals/TaxReportModal';
 import { PaintCalcModal, CalcToEstimatePayload } from './components/modals/PaintCalcModal';
 import { ExpenseModal } from './components/modals/ExpenseModal';
@@ -1983,53 +1983,98 @@ export default function App() {
   };
 
   // Project / Job Management
-  const handleSaveJob = (savedJob: JobProject) => {
-    if (!jobModalCustomer) return;
-    const existingIdx = (jobModalCustomer.jobs || []).findIndex((j) => j.id === savedJob.id);
-    let updatedJobs = [...(jobModalCustomer.jobs || [])];
+  const buildUpdatedCustomerWithJob = (
+    baseCustomer: Customer,
+    savedJob: JobProject,
+    customerPatch?: CustomerContactPatch
+  ): Customer => {
+    const existingIdx = (baseCustomer.jobs || []).findIndex((j) => j.id === savedJob.id);
+    const updatedJobs = [...(baseCustomer.jobs || [])];
     if (existingIdx > -1) {
       updatedJobs[existingIdx] = savedJob;
     } else {
       updatedJobs.push(savedJob);
     }
 
-    const updatedCust: Customer = syncCustomerScheduledDates(
+    return syncCustomerScheduledDates(
       {
-        ...jobModalCustomer,
+        ...baseCustomer,
+        ...(customerPatch || {}),
         jobs: updatedJobs,
         lastActive: Date.now(),
       },
       { jobsAuthoritative: true }
     );
+  };
+
+  const handleSaveJob = (savedJob: JobProject, customerPatch?: CustomerContactPatch) => {
+    if (!jobModalCustomer) return;
+    const latestBase =
+      customers.find((c) => c.id === jobModalCustomer.id) || jobModalCustomer;
+    const updatedCust = buildUpdatedCustomerWithJob(latestBase, savedJob, customerPatch);
 
     handleUpdateCustomer(updatedCust);
     setJobModalCustomer(null);
     setActiveEditingJob(null);
   };
 
-  const handleDeleteJob = (jobId: number) => {
-    if (!activeFolderCustomer) return;
+  const handleSaveJobAndPreviewPdf = (
+    savedJob: JobProject,
+    docType: 'ESTIMATE' | 'BILL',
+    customerPatch?: CustomerContactPatch
+  ) => {
+    if (!jobModalCustomer) return;
+    // Pre-open tab synchronously within click gesture before state updates / async PDF generation
+    const preWin = window.open('', '_blank');
+    const latestBase =
+      customers.find((c) => c.id === jobModalCustomer.id) || jobModalCustomer;
+    const updatedCust = buildUpdatedCustomerWithJob(latestBase, savedJob, customerPatch);
+
+    handleUpdateCustomer(updatedCust);
+    setJobModalCustomer(null);
+    setActiveEditingJob(null);
+    setJobModalInitialMode('ESTIMATE');
+
+    void handleGenerateDoc(savedJob, docType, 'OPEN', updatedCust, preWin);
+  };
+
+  const handleDeleteJob = (jobId: number, customerOverride?: Customer) => {
+    const targetCustomer = customerOverride || activeFolderCustomer || jobModalCustomer;
+    if (!targetCustomer) return;
+    const latestBase =
+      customers.find((c) => c.id === targetCustomer.id) || targetCustomer;
     if (confirm('Delete this project?')) {
-      const updatedJobs = activeFolderCustomer.jobs.filter((j) => j.id !== jobId);
+      const updatedJobs = (latestBase.jobs || []).filter((j) => j.id !== jobId);
       const updatedCust = {
-        ...activeFolderCustomer,
+        ...latestBase,
         jobs: updatedJobs,
       };
       handleUpdateCustomer(updatedCust);
+      if (activeEditingJob?.id === jobId) {
+        setJobModalCustomer(null);
+        setActiveEditingJob(null);
+        setJobModalInitialMode('ESTIMATE');
+      }
       showToast('Project Deleted');
     }
   };
 
-  const handleDuplicateJob = (sourceJob: JobProject) => {
-    if (!activeFolderCustomer) return;
+  const handleDuplicateJob = (sourceJob: JobProject, customerOverride?: Customer) => {
+    const targetCustomer = customerOverride || activeFolderCustomer || jobModalCustomer;
+    if (!targetCustomer) return;
+    const latestBase =
+      customers.find((c) => c.id === targetCustomer.id) || targetCustomer;
     const duplicated = duplicateJobProject(sourceJob);
-    const updatedJobs = [...(activeFolderCustomer.jobs || []), duplicated];
+    const updatedJobs = [...(latestBase.jobs || []), duplicated];
     const updatedCust: Customer = {
-      ...activeFolderCustomer,
+      ...latestBase,
       jobs: updatedJobs,
       lastActive: Date.now(),
     };
     handleUpdateCustomer(updatedCust);
+    if (jobModalCustomer?.id === updatedCust.id) {
+      setJobModalCustomer(updatedCust);
+    }
     showToast(`✔ Duplicated "${duplicated.title}"`);
   };
 
@@ -2037,14 +2082,26 @@ export default function App() {
   const handleGenerateDoc = async (
     job: JobProject,
     type: 'ESTIMATE' | 'BILL' | 'MASTER RECORD',
-    action: 'OPEN' | 'DOWNLOAD' = 'OPEN'
+    action: 'OPEN' | 'DOWNLOAD' = 'OPEN',
+    customerOverride?: Customer,
+    existingPreWin?: Window | null
   ) => {
     const targetCustomer =
-      activeFolderCustomer || customers.find((c) => c.jobs?.some((j) => j.id === job.id));
-    if (!targetCustomer) return;
+      customerOverride ||
+      activeFolderCustomer ||
+      customers.find((c) => c.jobs?.some((j) => j.id === job.id));
+    if (!targetCustomer) {
+      if (existingPreWin && !existingPreWin.closed) existingPreWin.close();
+      return;
+    }
 
     // Pre-open window synchronously on click when opening PDF to avoid mobile/desktop popup blockers
-    const preWin = action === 'OPEN' ? window.open('', '_blank') : null;
+    const preWin =
+      action === 'OPEN'
+        ? existingPreWin !== undefined
+          ? existingPreWin
+          : window.open('', '_blank')
+        : null;
     showToast(action === 'OPEN' ? 'Opening official PDF...' : 'Downloading official PDF...');
 
     try {
@@ -3230,6 +3287,9 @@ export default function App() {
           }}
           onUpdateCustomer={handleUpdateCustomer}
           onSaveJob={handleSaveJob}
+          onSaveAndPreviewPdf={handleSaveJobAndPreviewPdf}
+          onDuplicateJob={handleDuplicateJob}
+          onDeleteJob={handleDeleteJob}
           onSendToShoppingList={handleSendJobToShoppingList}
           onShareBusinessCard={() => setShareBusinessCardOpen(true)}
           onToast={showToast}

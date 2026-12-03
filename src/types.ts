@@ -47,6 +47,8 @@ export interface ProjectDocumentSnapshot {
   disc: number;
   discType: 'PCT' | 'FLAT';
   discLabel: string;
+  taxRate?: number;
+  paymentTerms?: string;
   matVal: number;
   sunVal: number;
   depo: number;
@@ -83,6 +85,8 @@ export interface JobProject {
   disc: number;
   discType: 'PCT' | 'FLAT';
   discLabel: string;
+  taxRate?: number;
+  paymentTerms?: string;
   matVal: number;
   sunVal: number;
   depo: number;

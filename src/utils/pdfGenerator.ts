@@ -346,7 +346,10 @@ export async function generateEstimateOrBillPdf(
   }
 
   const sundriesCost = job.matsIncluded ? 0 : Math.round(parseFloat(String(job.sunVal)) || 0);
-  const grossTotal = Math.round(finalLabor + repairLaborTotal + matCost + sundriesCost);
+  const preTaxTotal = Math.round(finalLabor + repairLaborTotal + matCost + sundriesCost);
+  const taxPct = Math.max(0, parseFloat(String(job.taxRate)) || 0);
+  const taxAmount = taxPct > 0 ? Math.round(Math.max(0, preTaxTotal) * (taxPct / 100)) : 0;
+  const grossTotal = Math.round(preTaxTotal + taxAmount);
 
   let totalPaid = 0;
   if (job.payments && job.payments.length > 0) {
@@ -708,6 +711,11 @@ export async function generateEstimateOrBillPdf(
     drawItemizationRow('Sundries', `$${sundriesCost}`);
   }
 
+  // Optional Sales Tax
+  if (taxAmount > 0) {
+    drawItemizationRow(`Sales Tax (${taxPct}%)`, `$${taxAmount}`);
+  }
+
   // Bill Gross and payments
   if (type === 'BILL') {
     y += 4;
@@ -835,7 +843,8 @@ export async function generateEstimateOrBillPdf(
     colWidth
   );
   const t2Lines = doc.splitTextToSize(
-    settings.t2 ||
+    (job.paymentTerms && job.paymentTerms.trim()) ||
+      settings.t2 ||
       'A 50% deposit is requested on the first day to initiate work. The remaining balance is due upon physical completion.',
     colWidth
   );

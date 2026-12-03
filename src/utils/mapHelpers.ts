@@ -8,6 +8,7 @@ import {
   SystemConstants,
 } from '../types';
 import {
+  computeProjectPaintGallons,
   getCustomerPipelineStage,
   isJobCompletedOrPaid,
   isJobScheduled,
@@ -195,25 +196,16 @@ export function computeJobFinancials(
   job: JobProject,
   constants: SystemConstants
 ): JobFinancialSummary {
+  const spreadRate = constants.spreadRate || 350;
   let laborOnly = 0;
-  let computedPaintGals = 0;
-  let totalSqft = 0;
-
   (job.rooms || []).forEach((r) => {
     laborOnly += Math.round(Number(r.r) || 0);
-    if (r.og && parseFloat(r.og) > 0) {
-      computedPaintGals += parseFloat(r.og);
-    } else {
-      const dimMatch = (r.n || '').toLowerCase().match(/(\d+)\s*[x*]\s*(\d+)/);
-      if (dimMatch) {
-        totalSqft += parseFloat(dimMatch[1]) * parseFloat(dimMatch[2]);
-      }
-    }
   });
 
-  if (totalSqft > 0 && computedPaintGals === 0) {
-    computedPaintGals = Math.ceil((totalSqft * 2) / (constants.spreadRate || 350));
-  }
+  const { roundedTotal: computedPaintGals } = computeProjectPaintGallons(
+    job.rooms || [],
+    spreadRate
+  );
 
   let repHrs = 0;
   (job.repairs || []).forEach((rep) => {
@@ -229,20 +221,32 @@ export function computeJobFinancials(
       : Math.round(dVal);
   const finalLabor = Math.max(0, laborOnly - dAmt);
 
-  const perGalPrice = Math.round(constants.paintCostPerGal || 65);
+  const jobType = job.jobType === 'EXTERIOR' ? 'EXTERIOR' : 'INTERIOR';
+  const perGalPrice = Math.round(
+    job.paintPricePerGal && Number(job.paintPricePerGal) > 0
+      ? Number(job.paintPricePerGal)
+      : jobType === 'EXTERIOR'
+      ? 75
+      : constants.paintCostPerGal || 65
+  );
   let matCost = 0;
   if (!job.matsIncluded) {
-    if (job.matVal && Number(job.matVal) > 0) {
-      matCost = Math.round(Number(job.matVal));
+    if (job.manualCoatingsOverride && job.matVal !== undefined) {
+      matCost = Math.round(Number(job.matVal) || 0);
     } else if (computedPaintGals > 0) {
       matCost = Math.round(computedPaintGals * perGalPrice);
+    } else if (job.matVal && Number(job.matVal) > 0) {
+      matCost = Math.round(Number(job.matVal));
     }
   }
   const sundriesCost = job.matsIncluded
     ? 0
     : Math.round(parseFloat(String(job.sunVal)) || 0);
 
-  const grossTotal = Math.round(finalLabor + repairLaborTotal + matCost + sundriesCost);
+  const preTaxTotal = Math.round(finalLabor + repairLaborTotal + matCost + sundriesCost);
+  const taxPct = Math.max(0, parseFloat(String(job.taxRate)) || 0);
+  const taxAmt = taxPct > 0 ? Math.round(Math.max(0, preTaxTotal) * (taxPct / 100)) : 0;
+  const grossTotal = Math.round(preTaxTotal + taxAmt);
 
   let totalPaid = 0;
   if (job.payments && job.payments.length > 0) {

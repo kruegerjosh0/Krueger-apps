@@ -34,8 +34,10 @@ export interface CustomerFile {
 }
 
 export type ProjectDocMode = 'ESTIMATE' | 'FINAL_BILL';
+export type JobSurfaceType = 'INTERIOR' | 'EXTERIOR';
 
 export interface ProjectDocumentSnapshot {
+  jobType?: JobSurfaceType;
   showLaborTotal: boolean;
   showOverallTotal: boolean;
   matsIncluded: boolean;
@@ -43,6 +45,9 @@ export interface ProjectDocumentSnapshot {
   customerSuppliedSupplies?: boolean;
   internalNotes?: string;
   paintRate: string;
+  paintPricePerGal?: number;
+  manualPaintPrice?: boolean;
+  manualCoatingsOverride?: boolean;
   repairRate: number;
   disc: number;
   discType: 'PCT' | 'FLAT';
@@ -64,6 +69,7 @@ export interface JobProject {
   id: number;
   title: string;
   date: string;
+  jobType?: JobSurfaceType;
   status:
     | 'DRAFT'
     | 'PENDING'
@@ -81,6 +87,9 @@ export interface JobProject {
   customerSuppliedSupplies?: boolean;
   internalNotes?: string;
   paintRate: string;
+  paintPricePerGal?: number;
+  manualPaintPrice?: boolean;
+  manualCoatingsOverride?: boolean;
   repairRate: number;
   disc: number;
   discType: 'PCT' | 'FLAT';

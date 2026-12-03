@@ -1,4 +1,26 @@
-import { Customer, JobProject, ProjectDocumentSnapshot, RoomArea, SystemConstants } from '../types';
+import {
+  Customer,
+  JobProject,
+  JobSurfaceType,
+  ProjectDocumentSnapshot,
+  RoomArea,
+  SystemConstants,
+} from '../types';
+
+export const INTERIOR_DEFAULT_GAL_RATE = 65;
+export const EXTERIOR_DEFAULT_GAL_RATE = 75;
+
+export function getDefaultPaintPricePerGal(jobType: JobSurfaceType = 'INTERIOR'): number {
+  return jobType === 'EXTERIOR' ? EXTERIOR_DEFAULT_GAL_RATE : INTERIOR_DEFAULT_GAL_RATE;
+}
+
+export const ROOM_QUICK_PRESETS: readonly { label: string; title: string }[] = [
+  { label: '+ Bedroom', title: 'Bedroom' },
+  { label: '+ Bathroom', title: 'Bathroom' },
+  { label: '+ Kitchen/Living', title: 'Kitchen / Living Room' },
+  { label: '+ Trim & Doors', title: 'Trim & Doors' },
+  { label: '+ Exterior Siding', title: 'Exterior Siding' },
+] as const;
 
 export const PAINT_PRODUCT_OPTIONS = [
   'Sherwin-Williams Emerald',
@@ -25,13 +47,48 @@ export const PAINT_SHEEN_OPTIONS = [
   'Primer / Sealer',
 ] as const;
 
-export const SURFACE_REPAIR_PRESETS: readonly { label: string; desc: string; defaultHours: number }[] = [
-  { label: 'Drywall Patching', desc: 'Drywall patching, taping, skim & sand smooth', defaultHours: 2 },
-  { label: 'Scrape & Sand Exterior', desc: 'Scrape loose/peeling paint & feather-sand edges', defaultHours: 3 },
-  { label: 'Trim & Gap Caulking', desc: 'Caulk trim seams, nail holes & open gaps', defaultHours: 1.5 },
-  { label: 'Stain / Spot Priming', desc: 'Spot-prime water stains & bare wood/drywall', defaultHours: 1.5 },
-  { label: 'Pressure Wash Prep', desc: 'Exterior pressure wash & mildew removal', defaultHours: 2.5 },
-  { label: 'Wood Rot / Carpentry', desc: 'Rotted wood trim / sill repair & replacement', defaultHours: 3 },
+export const SURFACE_REPAIR_PRESETS: readonly {
+  label: string;
+  desc: string;
+  defaultHours: number;
+  jobScope: 'BOTH' | JobSurfaceType;
+}[] = [
+  {
+    label: 'Drywall Patching',
+    desc: 'Drywall patching, taping, skim & sand smooth',
+    defaultHours: 2,
+    jobScope: 'INTERIOR',
+  },
+  {
+    label: 'Scrape & Sand Exterior',
+    desc: 'Scrape loose/peeling paint & feather-sand edges',
+    defaultHours: 3,
+    jobScope: 'EXTERIOR',
+  },
+  {
+    label: 'Trim & Gap Caulking',
+    desc: 'Caulk trim seams, nail holes & open gaps',
+    defaultHours: 1.5,
+    jobScope: 'BOTH',
+  },
+  {
+    label: 'Stain / Spot Priming',
+    desc: 'Spot-prime water stains & bare wood/drywall',
+    defaultHours: 1.5,
+    jobScope: 'BOTH',
+  },
+  {
+    label: 'Pressure Wash Prep',
+    desc: 'Exterior pressure wash & mildew removal',
+    defaultHours: 2.5,
+    jobScope: 'EXTERIOR',
+  },
+  {
+    label: 'Wood Rot / Carpentry',
+    desc: 'Rotted wood trim / sill repair & replacement',
+    defaultHours: 3,
+    jobScope: 'EXTERIOR',
+  },
 ] as const;
 
 export function cleanOptionalSpec(val?: string | null): string {
@@ -74,15 +131,58 @@ export function computeRoomSqft(room: Pick<RoomArea, 'n' | 'len' | 'wid' | 'hgt'
   return 0;
 }
 
-export function computeRoomGallons(room: RoomArea, spreadRate = 350): number {
-  if (room.og && parseFloat(room.og) > 0) {
-    return parseFloat(room.og);
+/**
+ * Calculates exact fractional gallons for a single room/surface (2 coats by default).
+ * Uses manual `room.og` override when > 0, otherwise exact `(sqft * 2) / spreadRate`.
+ */
+export function computeRoomExactGallons(room: RoomArea, spreadRate = 350): number {
+  const override = room.og !== undefined && room.og !== '' ? parseFloat(String(room.og)) : 0;
+  if (Number.isFinite(override) && override > 0) {
+    return override;
   }
   const sqft = computeRoomSqft(room);
   if (sqft > 0) {
-    return Math.max(1, Math.ceil((sqft * 2) / (spreadRate || 350)));
+    return (sqft * 2) / (spreadRate || 350);
   }
   return 0;
+}
+
+/**
+ * Formats fractional gallons cleanly (e.g., 2.00 -> "2", 2.50 -> "2.5", 1.142 -> "1.14").
+ */
+export function formatExactGallons(gals: number): string {
+  if (!Number.isFinite(gals) || gals <= 0) return '0';
+  const rounded = Math.round(gals * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/0$/, '');
+}
+
+/**
+ * Backwards-compatible alias returning exact fractional gallons per room so callers can sum
+ * exact room quantities first and round up to whole gallons at the project / bucket level.
+ */
+export function computeRoomGallons(room: RoomArea, spreadRate = 350): number {
+  return computeRoomExactGallons(room, spreadRate);
+}
+
+/**
+ * Sums exact fractional gallons across all rooms/surfaces and ALWAYS rounds the project total
+ * UP to the next whole integer via Math.ceil() so half-gallons are never billed.
+ */
+export function computeProjectPaintGallons(
+  rooms: readonly RoomArea[],
+  spreadRate = 350
+): { exactTotal: number; roundedTotal: number } {
+  const exactRaw = (rooms || []).reduce(
+    (sum, r) => sum + computeRoomExactGallons(r, spreadRate),
+    0
+  );
+  // Guard tiny floating-point artifacts (e.g. 2.0000000000000004 -> 2)
+  const cleanExact = Math.round(exactRaw * 10000) / 10000;
+  const roundedTotal = cleanExact > 0 ? Math.ceil(cleanExact) : 0;
+  return {
+    exactTotal: Math.round(cleanExact * 100) / 100,
+    roundedTotal,
+  };
 }
 
 export interface ParsedAddressParts {
@@ -148,6 +248,7 @@ export function formatAddressParts(parts: ParsedAddressParts): string {
 export interface PrepChecklistOption {
   label: string;
   scopeText: string;
+  jobScope: 'BOTH' | JobSurfaceType;
 }
 
 export interface PrepCategory {
@@ -166,22 +267,37 @@ export const PREP_CHECKLIST_CATEGORIES: readonly PrepCategory[] = [
       {
         label: 'Mask baseboards & pull plates',
         scopeText: '- Tape and mask all baseboards and remove all switch and outlet plates',
+        jobScope: 'INTERIOR',
       },
       {
         label: 'Mask windows & trim',
         scopeText: '- Mask and protect all windows, casings, and adjacent trim surfaces',
+        jobScope: 'BOTH',
       },
       {
         label: 'Cover furniture & fixtures',
         scopeText: '- Cover all furniture, cabinetry, and fixtures with new plastic sheeting',
+        jobScope: 'INTERIOR',
       },
       {
         label: 'Lay canvas drop cloths',
         scopeText: '- Cover all floors and walkways with heavy-duty canvas drop cloths',
+        jobScope: 'INTERIOR',
       },
       {
         label: 'Lay rosin paper / floor protection',
         scopeText: '- Protect hard flooring and high-traffic paths with rosin paper and tape',
+        jobScope: 'INTERIOR',
+      },
+      {
+        label: 'Cover landscaping & walkways',
+        scopeText: '- Cover exterior landscaping, shrubs, decks, and walkways with drop cloths and plastic',
+        jobScope: 'EXTERIOR',
+      },
+      {
+        label: 'Mask lights, doors & brickwork',
+        scopeText: '- Mask exterior light fixtures, entry doors, gutters, and masonry/brickwork',
+        jobScope: 'EXTERIOR',
       },
     ],
   },
@@ -193,44 +309,64 @@ export const PREP_CHECKLIST_CATEGORIES: readonly PrepCategory[] = [
       {
         label: 'Fill nail holes & minor cracks',
         scopeText: '- Fill all nail holes and minor cracks with nail hole filler',
+        jobScope: 'INTERIOR',
       },
       {
         label: 'Patch nail holes & minor drywall',
         scopeText: '- Patch all nail holes, dings, and minor drywall imperfections, sand smooth, and spot-prime',
+        jobScope: 'INTERIOR',
       },
       {
         label: 'Full drywall patch process',
         scopeText:
           '- Drywall Patches: Cut/replace damaged drywall as needed, apply drywall tape to joints, apply two coats of drywall compound (sanding smooth between coats), and apply matching texture to blend with existing surface',
+        jobScope: 'INTERIOR',
       },
       {
         label: 'Sand & scuff surfaces',
         scopeText: '- Scuff-sand all glossy or previously painted surfaces to ensure proper paint adhesion',
+        jobScope: 'BOTH',
       },
       {
         label: 'Scrape loose/peeling paint',
         scopeText: '- Scrape and feather-sand all loose or peeling paint areas necessary to ensure proper bonding',
+        jobScope: 'BOTH',
       },
       {
         label: 'Caulk trim & gaps',
         scopeText: '- Caulk trim, gaps, and seams in all areas necessary for a smooth finish',
+        jobScope: 'BOTH',
       },
       {
         label: 'Degrease / wash walls (Spray Nine)',
         scopeText: '- Clean and degrease soiled walls and high-touch surfaces (Spray Nine) prior to coating',
+        jobScope: 'INTERIOR',
       },
       {
         label: 'Prime all areas necessary',
         scopeText: '- Prime all areas necessary with appropriate primer',
+        jobScope: 'BOTH',
       },
       {
         label: 'Prime stains / bare spots',
         scopeText:
           '- Spot-prime all water stains, bare wood/drywall, and patched areas with appropriate bonding/stain-blocking primer',
+        jobScope: 'BOTH',
       },
       {
         label: 'Pressure wash exterior',
         scopeText: '- Pressure wash exterior surfaces to remove dirt, chalking, and mildew in preparation for coating',
+        jobScope: 'EXTERIOR',
+      },
+      {
+        label: 'Scrape & prime bare wood/siding',
+        scopeText: '- Scrape peeling siding/fascia and spot-prime all exposed bare wood prior to topcoating',
+        jobScope: 'EXTERIOR',
+      },
+      {
+        label: 'Mildew & chalking wash',
+        scopeText: '- Treat and wash exterior mildew and chalky siding for clean topcoat adhesion',
+        jobScope: 'EXTERIOR',
       },
     ],
   },
@@ -238,6 +374,21 @@ export const PREP_CHECKLIST_CATEGORIES: readonly PrepCategory[] = [
 
 export const ALL_PREP_CHECKLIST_OPTIONS: readonly PrepChecklistOption[] =
   PREP_CHECKLIST_CATEGORIES.flatMap((category) => category.items);
+
+export function getPrepCategoriesForJobType(jobType: JobSurfaceType): PrepCategory[] {
+  return PREP_CHECKLIST_CATEGORIES.map((category) => ({
+    ...category,
+    items: category.items.filter(
+      (item) => item.jobScope === 'BOTH' || item.jobScope === jobType
+    ),
+  })).filter((category) => category.items.length > 0);
+}
+
+export function getSurfaceRepairPresetsForJobType(jobType: JobSurfaceType) {
+  return SURFACE_REPAIR_PRESETS.filter(
+    (preset) => preset.jobScope === 'BOTH' || preset.jobScope === jobType
+  );
+}
 
 export type PipelineStage = 'ACTIVE' | 'SCHEDULED' | 'PENDING' | 'COMPLETED';
 
@@ -715,7 +866,10 @@ export function deepCloneRoomArea(r: RoomArea): RoomArea {
 export function deepCloneDocumentSnapshot(
   snap: ProjectDocumentSnapshot
 ): ProjectDocumentSnapshot {
+  const jobType: JobSurfaceType = snap.jobType === 'EXTERIOR' ? 'EXTERIOR' : 'INTERIOR';
+  const defaultGalRate = getDefaultPaintPricePerGal(jobType);
   return {
+    jobType,
     showLaborTotal: snap.showLaborTotal ?? true,
     showOverallTotal: snap.showOverallTotal ?? false,
     matsIncluded: snap.matsIncluded ?? false,
@@ -723,6 +877,12 @@ export function deepCloneDocumentSnapshot(
     customerSuppliedSupplies: Boolean(snap.customerSuppliedSupplies),
     internalNotes: snap.internalNotes || '',
     paintRate: snap.paintRate || '1.00',
+    paintPricePerGal:
+      snap.paintPricePerGal !== undefined && Number(snap.paintPricePerGal) > 0
+        ? Number(snap.paintPricePerGal)
+        : defaultGalRate,
+    manualPaintPrice: Boolean(snap.manualPaintPrice),
+    manualCoatingsOverride: Boolean(snap.manualCoatingsOverride),
     repairRate: Number(snap.repairRate) || 75,
     disc: Number(snap.disc) || 0,
     discType: snap.discType || 'PCT',
@@ -735,17 +895,18 @@ export function deepCloneDocumentSnapshot(
     payments: Array.isArray(snap.payments) ? snap.payments.map((p) => ({ ...p })) : [],
     prepScope: snap.prepScope || '',
     scope: snap.scope || '',
-    rooms:
-      Array.isArray(snap.rooms) && snap.rooms.length > 0
-        ? snap.rooms.map(deepCloneRoomArea)
-        : [createBlankRoomArea()],
+    rooms: Array.isArray(snap.rooms) ? snap.rooms.map(deepCloneRoomArea) : [],
     repairs: Array.isArray(snap.repairs) ? snap.repairs.map((rep) => ({ ...rep })) : [],
     updatedAt: snap.updatedAt,
   };
 }
 
-export function createBlankDocumentSnapshot(defaultRepairRate = 75): ProjectDocumentSnapshot {
+export function createBlankDocumentSnapshot(
+  defaultRepairRate = 75,
+  jobType: JobSurfaceType = 'INTERIOR'
+): ProjectDocumentSnapshot {
   return {
+    jobType,
     showLaborTotal: true,
     showOverallTotal: false,
     matsIncluded: false,
@@ -753,6 +914,9 @@ export function createBlankDocumentSnapshot(defaultRepairRate = 75): ProjectDocu
     customerSuppliedSupplies: false,
     internalNotes: '',
     paintRate: '1.00',
+    paintPricePerGal: getDefaultPaintPricePerGal(jobType),
+    manualPaintPrice: false,
+    manualCoatingsOverride: false,
     repairRate: defaultRepairRate || 75,
     disc: 0,
     discType: 'PCT',
@@ -765,7 +929,7 @@ export function createBlankDocumentSnapshot(defaultRepairRate = 75): ProjectDocu
     payments: [],
     prepScope: '',
     scope: '',
-    rooms: [createBlankRoomArea()],
+    rooms: [],
     repairs: [],
   };
 }
@@ -776,9 +940,14 @@ export function createBlankDocumentSnapshot(defaultRepairRate = 75): ProjectDocu
  */
 export function getEstimateSnapshot(job: JobProject): ProjectDocumentSnapshot {
   if (job.estimate) {
-    return deepCloneDocumentSnapshot(job.estimate);
+    return deepCloneDocumentSnapshot({
+      ...job.estimate,
+      jobType: job.estimate.jobType || job.jobType || 'INTERIOR',
+    });
   }
+  const jobType: JobSurfaceType = job.jobType === 'EXTERIOR' ? 'EXTERIOR' : 'INTERIOR';
   return deepCloneDocumentSnapshot({
+    jobType,
     showLaborTotal: job.showLaborTotal ?? true,
     showOverallTotal: job.showOverallTotal ?? false,
     matsIncluded: job.matsIncluded ?? false,
@@ -786,6 +955,12 @@ export function getEstimateSnapshot(job: JobProject): ProjectDocumentSnapshot {
     customerSuppliedSupplies: Boolean(job.customerSuppliedSupplies),
     internalNotes: job.internalNotes || '',
     paintRate: job.paintRate || '1.00',
+    paintPricePerGal:
+      job.paintPricePerGal !== undefined && Number(job.paintPricePerGal) > 0
+        ? Number(job.paintPricePerGal)
+        : getDefaultPaintPricePerGal(jobType),
+    manualPaintPrice: Boolean(job.manualPaintPrice),
+    manualCoatingsOverride: Boolean(job.manualCoatingsOverride),
     repairRate: Number(job.repairRate) || 75,
     disc: Number(job.disc) || 0,
     discType: job.discType || 'PCT',
@@ -839,6 +1014,7 @@ export interface SnapshotTotals {
   grossTotal: number;
   totalPaid: number;
   balanceDue: number;
+  exactPaintGals: number;
   computedPaintGals: number;
 }
 
@@ -847,15 +1023,24 @@ export function computeSnapshotTotals(
   constants?: Partial<SystemConstants>
 ): SnapshotTotals {
   const spreadRate = constants?.spreadRate || 350;
-  const perGalPrice = Math.round(constants?.paintCostPerGal || 65);
+  const jobType: JobSurfaceType = snap.jobType === 'EXTERIOR' ? 'EXTERIOR' : 'INTERIOR';
+  const perGalPrice = Math.round(
+    snap.paintPricePerGal && Number(snap.paintPricePerGal) > 0
+      ? Number(snap.paintPricePerGal)
+      : jobType === 'EXTERIOR'
+      ? EXTERIOR_DEFAULT_GAL_RATE
+      : constants?.paintCostPerGal || INTERIOR_DEFAULT_GAL_RATE
+  );
   const repairRate = Math.round(snap.repairRate || constants?.repairRate || 75);
 
   let laborSubtotal = 0;
-  let computedPaintGals = 0;
   (snap.rooms || []).forEach((r) => {
     laborSubtotal += Math.round(Number(r.r) || 0);
-    computedPaintGals += computeRoomGallons(r, spreadRate);
   });
+
+  // Sum exact fractional gallons across all rooms, then ALWAYS round UP to whole gallons
+  const { exactTotal: exactPaintGals, roundedTotal: computedPaintGals } =
+    computeProjectPaintGallons(snap.rooms || [], spreadRate);
 
   let repHrs = 0;
   (snap.repairs || []).forEach((rep) => {
@@ -872,10 +1057,12 @@ export function computeSnapshotTotals(
 
   let matCost = 0;
   if (!snap.matsIncluded) {
-    if (snap.matVal && Number(snap.matVal) > 0) {
-      matCost = Math.round(Number(snap.matVal));
+    if (snap.manualCoatingsOverride && snap.matVal !== undefined) {
+      matCost = Math.round(Number(snap.matVal) || 0);
     } else if (computedPaintGals > 0) {
       matCost = Math.round(computedPaintGals * perGalPrice);
+    } else if (snap.matVal && Number(snap.matVal) > 0) {
+      matCost = Math.round(Number(snap.matVal));
     }
   }
   const sundriesCost = snap.matsIncluded ? 0 : Math.round(parseFloat(String(snap.sunVal)) || 0);
@@ -905,6 +1092,7 @@ export function computeSnapshotTotals(
     grossTotal,
     totalPaid,
     balanceDue,
+    exactPaintGals,
     computedPaintGals,
   };
 }
@@ -925,6 +1113,7 @@ export function applySnapshotToJobForPdf(
 
   return {
     ...job,
+    jobType: snap.jobType || job.jobType || 'INTERIOR',
     showLaborTotal: snap.showLaborTotal,
     showOverallTotal: snap.showOverallTotal,
     matsIncluded: snap.matsIncluded,
@@ -932,6 +1121,9 @@ export function applySnapshotToJobForPdf(
     customerSuppliedSupplies: Boolean(snap.customerSuppliedSupplies),
     internalNotes: snap.internalNotes || '',
     paintRate: snap.paintRate,
+    paintPricePerGal: snap.paintPricePerGal,
+    manualPaintPrice: Boolean(snap.manualPaintPrice),
+    manualCoatingsOverride: Boolean(snap.manualCoatingsOverride),
     repairRate: snap.repairRate,
     disc: snap.disc,
     discType: snap.discType,
@@ -967,6 +1159,7 @@ export function duplicateJobProject(source: JobProject): JobProject {
     id: Date.now() + Math.floor(Math.random() * 1000),
     title: copyTitle,
     date: new Date().toLocaleDateString(),
+    jobType: estCopy.jobType || source.jobType || 'INTERIOR',
     status: 'DRAFT',
     showLaborTotal: estCopy.showLaborTotal,
     showOverallTotal: estCopy.showOverallTotal,
@@ -975,6 +1168,9 @@ export function duplicateJobProject(source: JobProject): JobProject {
     customerSuppliedSupplies: Boolean(estCopy.customerSuppliedSupplies),
     internalNotes: estCopy.internalNotes || '',
     paintRate: estCopy.paintRate,
+    paintPricePerGal: estCopy.paintPricePerGal,
+    manualPaintPrice: Boolean(estCopy.manualPaintPrice),
+    manualCoatingsOverride: Boolean(estCopy.manualCoatingsOverride),
     repairRate: estCopy.repairRate,
     disc: estCopy.disc,
     discType: estCopy.discType,

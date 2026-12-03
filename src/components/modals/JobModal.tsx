@@ -9,6 +9,7 @@ import {
   Contact,
   Copy,
   FileText,
+  Home,
   Lock,
   MoreVertical,
   Paintbrush,
@@ -18,12 +19,14 @@ import {
   RotateCcw,
   Save,
   ShoppingCart,
+  Sun,
   Trash2,
   X,
 } from 'lucide-react';
 import {
   Customer,
   JobProject,
+  JobSurfaceType,
   ProjectDocMode,
   ProjectDocumentSnapshot,
   RoomArea,
@@ -32,10 +35,14 @@ import {
   SystemConstants,
 } from '../../types';
 import {
+  INTERIOR_DEFAULT_GAL_RATE,
+  EXTERIOR_DEFAULT_GAL_RATE,
+  ROOM_QUICK_PRESETS,
   PAINT_PRODUCT_OPTIONS,
   PAINT_SHEEN_OPTIONS,
-  PREP_CHECKLIST_CATEGORIES,
-  SURFACE_REPAIR_PRESETS,
+  getDefaultPaintPricePerGal,
+  getPrepCategoriesForJobType,
+  getSurfaceRepairPresetsForJobType,
   normalizePipelineStage,
   isPrepLineChecked,
   togglePrepScopeLine,
@@ -43,7 +50,9 @@ import {
   clearChecklistPrepLines,
   cleanOptionalSpec,
   computeRoomSqft,
-  computeRoomGallons,
+  computeRoomExactGallons,
+  computeProjectPaintGallons,
+  formatExactGallons,
   parseAddressParts,
   formatAddressParts,
   createBlankDocumentSnapshot,
@@ -87,8 +96,8 @@ interface JobModalProps {
   onToast: (msg: string) => void;
 }
 
-const createBlankRoom = (): RoomArea => ({
-  n: '',
+const createBlankRoom = (initialTitle = ''): RoomArea => ({
+  n: initialTitle,
   r: 0,
   len: undefined,
   wid: undefined,
@@ -115,12 +124,10 @@ const shouldAutoCalcCoatingsForSnapshot = (
   spreadRate: number,
   paintPricePerGal: number
 ): boolean => {
+  if (snap.manualCoatingsOverride) return false;
   if (!snap.matVal || snap.matVal <= 0) return true;
-  const gals = (snap.rooms || []).reduce(
-    (sum, r) => sum + computeRoomGallons(r, spreadRate || 350),
-    0
-  );
-  const autoCost = Math.round(gals * (paintPricePerGal || 65));
+  const { roundedTotal } = computeProjectPaintGallons(snap.rooms || [], spreadRate || 350);
+  const autoCost = Math.round(roundedTotal * (paintPricePerGal || INTERIOR_DEFAULT_GAL_RATE));
   return Math.abs(Math.round(snap.matVal) - autoCost) <= 1;
 };
 
@@ -144,6 +151,58 @@ const estimateRoundTripMilesFromHomeBase = (
   if (!approx) return 0;
   const oneWay = haversineMiles(HOME_BASE.lat, HOME_BASE.lng, approx.lat, approx.lng) * 1.24;
   return Math.max(0, Math.round(oneWay * 2 * 10) / 10);
+};
+
+interface AutoCustomTagProps {
+  isCustom: boolean;
+  autoHint?: string;
+  resetTitle?: string;
+  testId?: string;
+  onReset: () => void;
+}
+
+const AutoCustomTag: React.FC<AutoCustomTagProps> = ({
+  isCustom,
+  autoHint,
+  resetTitle = 'Reset to auto-calculation',
+  testId,
+  onReset,
+}) => {
+  if (!isCustom) {
+    return (
+      <span
+        data-calc-indicator={testId}
+        data-calc-mode="auto"
+        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9px] font-extrabold uppercase tracking-wider bg-emerald-500/12 text-emerald-400 border border-emerald-500/30 leading-none"
+      >
+        <span>Auto</span>
+        {autoHint && <span className="opacity-80 font-bold normal-case">{autoHint}</span>}
+      </span>
+    );
+  }
+
+  return (
+    <span
+      data-calc-indicator={testId}
+      data-calc-mode="custom"
+      className="inline-flex items-center gap-1 pl-1.5 pr-0.5 py-0.5 rounded-md text-[9px] font-extrabold uppercase tracking-wider bg-amber-500/15 text-amber-300 border border-amber-400/45 leading-none"
+    >
+      <span>Custom</span>
+      <button
+        type="button"
+        data-calc-reset={testId || 'true'}
+        onClick={(e) => {
+          e.stopPropagation();
+          onReset();
+        }}
+        title={resetTitle}
+        aria-label={resetTitle}
+        className="w-4 h-4 rounded bg-amber-400/20 hover:bg-amber-400/35 text-amber-200 flex items-center justify-center cursor-pointer transition-colors"
+      >
+        <RotateCcw className="w-2.5 h-2.5" />
+      </button>
+    </span>
+  );
 };
 
 interface AccordionDrawerProps {
@@ -198,7 +257,7 @@ const AccordionDrawer: React.FC<AccordionDrawerProps> = ({
 
       <div className="flex items-center gap-2 shrink-0">
         {badge && (
-          <span className="max-w-[125px] truncate text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]">
+          <span className="max-w-[130px] truncate text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]">
             {badge}
           </span>
         )}
@@ -243,7 +302,7 @@ export const JobModal: React.FC<JobModalProps> = ({
   // Independent Estimate & Final Bill snapshots
   const initEstSnap = job
     ? getEstimateSnapshot(job)
-    : createBlankDocumentSnapshot(constants.repairRate || 75);
+    : createBlankDocumentSnapshot(constants.repairRate || 75, 'INTERIOR');
   const initExistingBill = job ? getFinalBillSnapshot(job) : null;
   const startInBill = initialDocMode === 'FINAL_BILL';
   const initCopiedFromEst = startInBill && !initExistingBill;
@@ -252,6 +311,18 @@ export const JobModal: React.FC<JobModalProps> = ({
     : initExistingBill;
   const initialActiveSnap = startInBill && initBillSnap ? initBillSnap : initEstSnap;
 
+  const initJobType: JobSurfaceType =
+    initialActiveSnap.jobType === 'EXTERIOR' || job?.jobType === 'EXTERIOR'
+      ? 'EXTERIOR'
+      : 'INTERIOR';
+  const initDefaultGalRate = getDefaultPaintPricePerGal(initJobType);
+  const initPaintPricePerGal =
+    initialActiveSnap.paintPricePerGal && Number(initialActiveSnap.paintPricePerGal) > 0
+      ? Number(initialActiveSnap.paintPricePerGal)
+      : initDefaultGalRate;
+  const initManualPaintPrice =
+    Boolean(initialActiveSnap.manualPaintPrice) || initPaintPricePerGal !== initDefaultGalRate;
+
   const [activeDocMode, setActiveDocMode] = useState<ProjectDocMode>(initialDocMode);
   const [estimateDraft, setEstimateDraft] = useState<ProjectDocumentSnapshot>(initEstSnap);
   const [finalBillDraft, setFinalBillDraft] = useState<ProjectDocumentSnapshot | null>(
@@ -259,6 +330,9 @@ export const JobModal: React.FC<JobModalProps> = ({
   );
   const [copiedFromEstimateBanner, setCopiedFromEstimateBanner] =
     useState<boolean>(initCopiedFromEst);
+
+  // Top-level Interior / Exterior mode switch
+  const [jobType, setJobType] = useState<JobSurfaceType>(initJobType);
 
   // Top-right "More (⋮)" dropdown menu state
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -317,10 +391,9 @@ export const JobModal: React.FC<JobModalProps> = ({
   const [prepScope, setPrepScope] = useState(initialActiveSnap.prepScope || '');
   const [scope, setScope] = useState(initialActiveSnap.scope || '');
 
+  // New estimates start completely blank (zero pre-filled sample rooms or dummy data)
   const [rooms, setRooms] = useState<RoomArea[]>(
-    initialActiveSnap.rooms && initialActiveSnap.rooms.length > 0
-      ? initialActiveSnap.rooms.map(sanitizeRoom)
-      : [createBlankRoom()]
+    Array.isArray(initialActiveSnap.rooms) ? initialActiveSnap.rooms.map(sanitizeRoom) : []
   );
   const [customProductMode, setCustomProductMode] = useState<Record<number, boolean>>({});
 
@@ -345,14 +418,13 @@ export const JobModal: React.FC<JobModalProps> = ({
 
   const [matVal, setMatVal] = useState<number>(initialActiveSnap.matVal || 0);
   const [sunVal, setSunVal] = useState<number>(initialActiveSnap.sunVal || 0);
-  const [paintPricePerGal, setPaintPricePerGal] = useState<number>(
-    constants.paintCostPerGal || 65
-  );
+  const [paintPricePerGal, setPaintPricePerGal] = useState<number>(initPaintPricePerGal);
+  const [manualPaintPrice, setManualPaintPrice] = useState<boolean>(initManualPaintPrice);
   const [autoCalcCoatings, setAutoCalcCoatings] = useState<boolean>(() =>
     shouldAutoCalcCoatingsForSnapshot(
       initialActiveSnap,
       constants.spreadRate || 350,
-      constants.paintCostPerGal || 65
+      initPaintPricePerGal
     )
   );
 
@@ -412,7 +484,6 @@ export const JobModal: React.FC<JobModalProps> = ({
     ctx.lineJoin = 'round';
   };
 
-  // Ensure signature canvas context initializes whenever its accordion drawer opens
   useEffect(() => {
     if (openDrawers.pricingTerms) {
       initSignatureCanvas();
@@ -420,6 +491,16 @@ export const JobModal: React.FC<JobModalProps> = ({
   }, [openDrawers.pricingTerms]);
 
   const loadSnapshotIntoForm = (snap: ProjectDocumentSnapshot) => {
+    const nextJobType: JobSurfaceType = snap.jobType === 'EXTERIOR' ? 'EXTERIOR' : 'INTERIOR';
+    const defaultRate = getDefaultPaintPricePerGal(nextJobType);
+    const nextGalPrice =
+      snap.paintPricePerGal && Number(snap.paintPricePerGal) > 0
+        ? Number(snap.paintPricePerGal)
+        : defaultRate;
+    setJobType(nextJobType);
+    setPaintPricePerGal(nextGalPrice);
+    setManualPaintPrice(Boolean(snap.manualPaintPrice) || nextGalPrice !== defaultRate);
+
     setShowLaborTotal(snap.showLaborTotal ?? true);
     setShowOverallTotal(snap.showOverallTotal ?? false);
     setMatsIncluded(snap.matsIncluded ?? false);
@@ -428,9 +509,7 @@ export const JobModal: React.FC<JobModalProps> = ({
     setInternalNotes(snap.internalNotes || '');
     setPrepScope(snap.prepScope || '');
     setScope(snap.scope || '');
-    setRooms(
-      snap.rooms && snap.rooms.length > 0 ? snap.rooms.map(sanitizeRoom) : [createBlankRoom()]
-    );
+    setRooms(Array.isArray(snap.rooms) ? snap.rooms.map(sanitizeRoom) : []);
     setCustomProductMode({});
     setRepairs(snap.repairs ? snap.repairs.map((rep) => ({ ...rep })) : []);
     setPaintRate(snap.paintRate || '1.00');
@@ -443,11 +522,7 @@ export const JobModal: React.FC<JobModalProps> = ({
     setMatVal(snap.matVal || 0);
     setSunVal(snap.sunVal || 0);
     setAutoCalcCoatings(
-      shouldAutoCalcCoatingsForSnapshot(
-        snap,
-        constants.spreadRate || 350,
-        constants.paintCostPerGal || 65
-      )
+      shouldAutoCalcCoatingsForSnapshot(snap, constants.spreadRate || 350, nextGalPrice)
     );
     setPayments(snap.payments ? snap.payments.map((p) => ({ ...p })) : []);
     setExpandedRoomPrep({});
@@ -465,7 +540,7 @@ export const JobModal: React.FC<JobModalProps> = ({
 
     const estSnap = job
       ? getEstimateSnapshot(job)
-      : createBlankDocumentSnapshot(constants.repairRate || 75);
+      : createBlankDocumentSnapshot(constants.repairRate || 75, 'INTERIOR');
     const existingBill = job ? getFinalBillSnapshot(job) : null;
     const openInBill = initialDocMode === 'FINAL_BILL';
     const copiedFresh = openInBill && !existingBill;
@@ -489,7 +564,6 @@ export const JobModal: React.FC<JobModalProps> = ({
     );
     setSchedDate(job?.schedDate || '');
     setSchedEndDate(job?.schedEndDate || '');
-    setPaintPricePerGal(constants.paintCostPerGal || 65);
     loadSnapshotIntoForm(activeSnap);
 
     const autoRt =
@@ -527,6 +601,20 @@ export const JobModal: React.FC<JobModalProps> = ({
     );
     setRtMiles(nextMiles);
   }, [clientStreet, clientCity, clientZip, manualMiles, customer.address, customer.lat, customer.lng]);
+
+  // Switch Interior / Exterior mode -> applies matching default gallon rate ($65 Interior / $75 Exterior) & filters prep checklist
+  const handleSwitchJobType = (nextType: JobSurfaceType) => {
+    if (nextType === jobType) return;
+    const defaultRate = getDefaultPaintPricePerGal(nextType);
+    setJobType(nextType);
+    setPaintPricePerGal(defaultRate);
+    setManualPaintPrice(false);
+    onToast(
+      nextType === 'EXTERIOR'
+        ? `Exterior mode active — default rate $${EXTERIOR_DEFAULT_GAL_RATE}/gal & exterior prep loaded`
+        : `Interior mode active — default rate $${INTERIOR_DEFAULT_GAL_RATE}/gal & interior prep loaded`
+    );
+  };
 
   const handleSelectExistingCustomer = (selectedIdStr: string) => {
     const selectedId = Number(selectedIdStr);
@@ -638,20 +726,20 @@ export const JobModal: React.FC<JobModalProps> = ({
     onToast('✔ Remote Approval Stamp Generated');
   };
 
-  // Helper to get paint gallons for an individual room (supports LxWxH, LxW, and name dimensions)
-  const getRoomPaintGals = (r: RoomArea) => computeRoomGallons(r, constants.spreadRate || 350);
+  // Exact per-room fractional gallons & project-wide Math.ceil() whole-gallon total
+  const spreadRate = constants.spreadRate || 350;
+  const getRoomExactGals = (r: RoomArea) => computeRoomExactGallons(r, spreadRate);
 
-  // Live Calculations
   let laborSubtotal = 0;
   let totalSqft = 0;
-
   rooms.forEach((r) => {
-    const rPrice = Math.round(Number(r.r) || 0);
-    laborSubtotal += rPrice;
+    laborSubtotal += Math.round(Number(r.r) || 0);
     totalSqft += computeRoomSqft(r);
   });
 
-  const totalPaintGals = rooms.reduce((sum, r) => sum + getRoomPaintGals(r), 0);
+  const { exactTotal: exactPaintGals, roundedTotal: totalPaintGals } =
+    computeProjectPaintGallons(rooms, spreadRate);
+  const hasAnyCustomRoomGallons = rooms.some((r) => Boolean(r.og && parseFloat(r.og) > 0));
   const autoCoatingsCost = Math.round(totalPaintGals * paintPricePerGal);
 
   let repairHoursTotal = 0;
@@ -688,8 +776,12 @@ export const JobModal: React.FC<JobModalProps> = ({
   });
   const balanceDue = Math.max(0, grossTotal - totalPaid);
 
-  const handleAddRoom = () => {
-    setRooms([...rooms, createBlankRoom()]);
+  // Filtered prep categories & repair presets matching Interior / Exterior switch
+  const filteredPrepCategories = getPrepCategoriesForJobType(jobType);
+  const filteredRepairPresets = getSurfaceRepairPresetsForJobType(jobType);
+
+  const handleAddRoom = (presetTitle = '') => {
+    setRooms((prev) => [...prev, createBlankRoom(presetTitle)]);
   };
 
   const handlePaintRateChange = (nextRateStr: string) => {
@@ -697,7 +789,6 @@ export const JobModal: React.FC<JobModalProps> = ({
     const rate = parseFloat(nextRateStr);
     if (!Number.isFinite(rate) || rate <= 0) return;
 
-    // Auto-recalculate labor on all non-manually-overridden rooms that have dimensions
     setRooms((prev) =>
       prev.map((room) => {
         if (room.manualPrice) return room;
@@ -721,7 +812,6 @@ export const JobModal: React.FC<JobModalProps> = ({
         currentRoom.r = numericVal;
         currentRoom.manualPrice = true;
       } else {
-        // Clearing manual labor price restores automatic dimension × rate calculation
         currentRoom.manualPrice = false;
         const sqft = computeRoomSqft(currentRoom);
         currentRoom.r = sqft > 0 ? Math.round(sqft * rate) : 0;
@@ -734,7 +824,6 @@ export const JobModal: React.FC<JobModalProps> = ({
         currentRoom.r = sqft > 0 ? Math.round(sqft * rate) : 0;
       }
     } else if (field === 'n') {
-      // Sync dimensions typed inline (e.g. "14x16" or "14x16x9") and recalculate unless manually overridden
       const str = String(val || '').toLowerCase();
       const dim3 = str.match(/(\d+(?:\.\d+)?)\s*[x*]\s*(\d+(?:\.\d+)?)\s*[x*]\s*(\d+(?:\.\d+)?)/);
       const dim2 = str.match(/(\d+(?:\.\d+)?)\s*[x*]\s*(\d+(?:\.\d+)?)/);
@@ -756,6 +845,31 @@ export const JobModal: React.FC<JobModalProps> = ({
 
     updated[index] = currentRoom;
     setRooms(updated);
+  };
+
+  const resetRoomPriceToAuto = (index: number) => {
+    const rate = parseFloat(paintRate) || 1.0;
+    setRooms((prev) =>
+      prev.map((room, idx) => {
+        if (idx !== index) return room;
+        const sqft = computeRoomSqft(room);
+        return {
+          ...room,
+          manualPrice: false,
+          r: sqft > 0 ? Math.round(sqft * rate) : 0,
+        };
+      })
+    );
+  };
+
+  const resetRoomGallonsToAuto = (index: number) => {
+    setRooms((prev) =>
+      prev.map((room, idx) => (idx === index ? { ...room, og: '' } : room))
+    );
+  };
+
+  const resetAllRoomGallonsToAuto = () => {
+    setRooms((prev) => prev.map((room) => ({ ...room, og: '' })));
   };
 
   const toggleRoomPrepItem = (roomIndex: number, item: string) => {
@@ -847,7 +961,7 @@ export const JobModal: React.FC<JobModalProps> = ({
     setCheckingWeather(true);
     setWeatherAlert(null);
 
-    const lat = customer.lat || 43.4253; // Default West Bend area
+    const lat = customer.lat || 43.4253;
     const lng = customer.lng || -88.1834;
 
     try {
@@ -920,6 +1034,7 @@ export const JobModal: React.FC<JobModalProps> = ({
     }));
 
     return {
+      jobType,
       showLaborTotal,
       showOverallTotal,
       matsIncluded,
@@ -927,6 +1042,9 @@ export const JobModal: React.FC<JobModalProps> = ({
       customerSuppliedSupplies,
       internalNotes,
       paintRate,
+      paintPricePerGal,
+      manualPaintPrice,
+      manualCoatingsOverride: !autoCalcCoatings,
       repairRate,
       disc,
       discType,
@@ -990,6 +1108,7 @@ export const JobModal: React.FC<JobModalProps> = ({
       id: job?.id || Date.now(),
       title: title.trim() || 'General Scope Project',
       date: job?.date || new Date().toLocaleDateString(),
+      jobType: mirrorSnap.jobType || jobType,
       status,
       showLaborTotal: mirrorSnap.showLaborTotal,
       showOverallTotal: mirrorSnap.showOverallTotal,
@@ -997,6 +1116,9 @@ export const JobModal: React.FC<JobModalProps> = ({
       customerSuppliedPaint: Boolean(mirrorSnap.customerSuppliedPaint),
       customerSuppliedSupplies: Boolean(mirrorSnap.customerSuppliedSupplies),
       paintRate: mirrorSnap.paintRate,
+      paintPricePerGal: mirrorSnap.paintPricePerGal,
+      manualPaintPrice: Boolean(mirrorSnap.manualPaintPrice),
+      manualCoatingsOverride: Boolean(mirrorSnap.manualCoatingsOverride),
       repairRate: mirrorSnap.repairRate,
       disc: mirrorSnap.disc,
       discType: mirrorSnap.discType,
@@ -1107,7 +1229,7 @@ export const JobModal: React.FC<JobModalProps> = ({
   const handleClearResetForm = () => {
     setMoreMenuOpen(false);
     if (!confirm('Clear all project fields and reset to a blank form?')) return;
-    const blankSnap = createBlankDocumentSnapshot(constants.repairRate || 75);
+    const blankSnap = createBlankDocumentSnapshot(constants.repairRate || 75, jobType);
     setTitle('');
     setStatus('PENDING');
     setSchedDate('');
@@ -1151,7 +1273,7 @@ export const JobModal: React.FC<JobModalProps> = ({
   const paintSummaryBadge = (() => {
     if (matsIncluded) return 'Mats Included';
     if (configuredPaintRooms > 0 && totalPaintGals > 0) {
-      return `${configuredPaintRooms} spec • ${totalPaintGals} gal`;
+      return `${totalPaintGals} gal • $${effectiveMatCost}`;
     }
     if (configuredPaintRooms > 0) return `${configuredPaintRooms} room spec`;
     if (totalPaintGals > 0) return `${totalPaintGals} gal ($${effectiveMatCost})`;
@@ -1434,6 +1556,65 @@ export const JobModal: React.FC<JobModalProps> = ({
 
         {/* ZONE 2: Scrollable Form Body */}
         <div className="flex-1 overflow-y-auto overscroll-contain px-3.5 sm:px-5 py-4 space-y-4">
+          {/* TOP-LEVEL INTERIOR / EXTERIOR MODE SWITCH */}
+          <section
+            data-core-section="job-type-switch"
+            data-job-type-switch="true"
+            className="bg-[var(--surface-subtle)]/65 border border-[var(--border)] rounded-2xl p-2.5 space-y-2"
+          >
+            <div className="flex items-center justify-between px-1">
+              <span className="text-[10px] font-black uppercase tracking-wider text-[var(--text-muted)]">
+                Project Mode &amp; Default Paint Rate
+              </span>
+              <AutoCustomTag
+                testId="paint-gal-rate-top"
+                isCustom={manualPaintPrice}
+                autoHint={`$${paintPricePerGal}/gal`}
+                resetTitle={`Reset gallon rate to $${getDefaultPaintPricePerGal(jobType)}/gal`}
+                onReset={() => {
+                  setPaintPricePerGal(getDefaultPaintPricePerGal(jobType));
+                  setManualPaintPrice(false);
+                }}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[var(--bg)] border border-[var(--border)]">
+              <button
+                type="button"
+                data-job-type-btn="INTERIOR"
+                aria-pressed={jobType === 'INTERIOR'}
+                onClick={() => handleSwitchJobType('INTERIOR')}
+                className={`min-h-[42px] px-3 py-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                  jobType === 'INTERIOR'
+                    ? 'bg-[var(--accent)] text-[#111111] shadow-xs'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                <Home className="w-4 h-4 shrink-0" />
+                <span>Interior</span>
+                <span className="text-[10.5px] opacity-80 font-bold">
+                  (${INTERIOR_DEFAULT_GAL_RATE}/gal)
+                </span>
+              </button>
+              <button
+                type="button"
+                data-job-type-btn="EXTERIOR"
+                aria-pressed={jobType === 'EXTERIOR'}
+                onClick={() => handleSwitchJobType('EXTERIOR')}
+                className={`min-h-[42px] px-3 py-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                  jobType === 'EXTERIOR'
+                    ? 'bg-[#0a84ff] text-white shadow-xs'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                <Sun className="w-4 h-4 shrink-0" />
+                <span>Exterior</span>
+                <span className="text-[10.5px] opacity-85 font-bold">
+                  (${EXTERIOR_DEFAULT_GAL_RATE}/gal)
+                </span>
+              </button>
+            </div>
+          </section>
+
           {/* ESSENTIAL SECTION 1: Customer Name & Contact Info (Expanded Upfront) */}
           <section
             data-core-section="customer-contact"
@@ -1702,7 +1883,7 @@ export const JobModal: React.FC<JobModalProps> = ({
             )}
           </section>
 
-          {/* ESSENTIAL SECTION 3: Room / Line-Item Builder (Expanded Upfront) */}
+          {/* ESSENTIAL SECTION 3: Room / Line-Item Builder + Quick-Add Preset Pills */}
           <section
             data-core-section="room-builder"
             className="bg-[var(--surface-subtle)]/65 border border-[var(--border)] rounded-2xl p-3.5 space-y-3"
@@ -1717,211 +1898,275 @@ export const JobModal: React.FC<JobModalProps> = ({
                 </span>
               </div>
 
-              {(totalSqft > 0 || laborSubtotal > 0) && (
-                <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-[var(--text-muted)] tabular-nums">
+              {(totalSqft > 0 || totalPaintGals > 0 || laborSubtotal > 0) && (
+                <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-[var(--text-muted)] tabular-nums flex-wrap">
                   {totalSqft > 0 && <span>{totalSqft.toLocaleString()} sq ft</span>}
-                  {totalSqft > 0 && laborSubtotal > 0 && <span>•</span>}
+                  {totalPaintGals > 0 && (
+                    <>
+                      {totalSqft > 0 && <span>•</span>}
+                      <span className="text-[var(--accent)]">
+                        {totalPaintGals} Full {totalPaintGals === 1 ? 'Gal' : 'Gals'}
+                      </span>
+                    </>
+                  )}
                   {laborSubtotal > 0 && (
-                    <span className="text-[var(--text)]">
-                      Labor ${laborSubtotal.toLocaleString()}
-                    </span>
+                    <>
+                      <span>•</span>
+                      <span className="text-[var(--text)]">
+                        Labor ${laborSubtotal.toLocaleString()}
+                      </span>
+                    </>
                   )}
                 </div>
               )}
             </div>
 
-            <div className="space-y-2.5">
-              {rooms.map((room, idx) => {
-                const roomSqft = computeRoomSqft(room);
-                const roomGals = getRoomPaintGals(room);
-                const cleanProd = cleanOptionalSpec(room.prod);
-                const cleanSheen = cleanOptionalSpec(room.sheen);
-                const cleanColor = cleanOptionalSpec(room.color);
-                const roomPrepCount = Array.isArray(room.prep) ? room.prep.length : 0;
-                const paintTagParts = [cleanProd, cleanSheen, cleanColor].filter(Boolean);
-
-                return (
-                  <div
-                    key={idx}
-                    data-room-card={idx}
-                    className="bg-[var(--bg)] border border-[var(--border)] rounded-xl p-3 space-y-2.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[10.5px] font-extrabold text-[var(--accent)] uppercase tracking-wide">
-                          Room #{idx + 1}
-                        </span>
-                        {roomSqft > 0 && (
-                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[var(--surface-subtle)] text-[var(--text)] border border-[var(--border)] tabular-nums">
-                            {roomSqft} sq ft
-                          </span>
-                        )}
-                        {roomGals > 0 && (
-                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[var(--surface-subtle)] text-[var(--text-muted)] border border-[var(--border)] tabular-nums">
-                            {roomGals} gal
-                          </span>
-                        )}
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => removeRoom(idx)}
-                        aria-label={`Remove Room ${idx + 1}`}
-                        className="min-h-[30px] px-2 rounded-lg text-red-400 hover:bg-red-500/10 font-bold text-[11px] flex items-center gap-1 cursor-pointer transition-colors"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                        <span>Remove</span>
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 min-[420px]:grid-cols-[1fr_126px] gap-2">
-                      <div>
-                        <label
-                          htmlFor={`room-name-${idx}`}
-                          className="text-[9px] uppercase font-bold text-[var(--text-muted)] block mb-1"
-                        >
-                          Room / Area Name
-                        </label>
-                        <input
-                          id={`room-name-${idx}`}
-                          type="text"
-                          autoComplete="off"
-                          value={room.n}
-                          onChange={(e) => updateRoom(idx, 'n', e.target.value)}
-                          placeholder="e.g. Master Bedroom 14x16"
-                          className="w-full min-h-[40px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-2 text-sm sm:text-xs outline-none"
-                        />
-                      </div>
-
-                      <div>
-                        <label
-                          htmlFor={`room-labor-${idx}`}
-                          className="text-[9px] uppercase font-bold text-[var(--text-muted)] flex items-center justify-between gap-1 mb-1"
-                        >
-                          <span>Price ($)</span>
-                          <span className="text-[8.5px] font-bold text-[var(--accent)]">
-                            {room.manualPrice ? 'Manual' : roomSqft > 0 ? `$${paintRate}/sf` : 'Auto'}
-                          </span>
-                        </label>
-                        <input
-                          id={`room-labor-${idx}`}
-                          type="number"
-                          inputMode="decimal"
-                          autoComplete="off"
-                          value={room.r || ''}
-                          onChange={(e) =>
-                            updateRoom(
-                              idx,
-                              'r',
-                              e.target.value === '' ? 0 : parseFloat(e.target.value) || 0
-                            )
-                          }
-                          placeholder="Auto"
-                          className="w-full min-h-[40px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-2 text-sm sm:text-xs outline-none font-bold tabular-nums"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Structured Room Dimensions (Length x Width x Height) */}
-                    <div className="grid grid-cols-3 gap-2">
-                      <div>
-                        <label
-                          htmlFor={`room-len-${idx}`}
-                          className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-0.5"
-                        >
-                          Length (ft)
-                        </label>
-                        <input
-                          id={`room-len-${idx}`}
-                          type="number"
-                          inputMode="decimal"
-                          step="0.5"
-                          min="0"
-                          autoComplete="off"
-                          value={room.len ?? ''}
-                          onChange={(e) => updateRoom(idx, 'len', e.target.value)}
-                          placeholder="L"
-                          className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-sm sm:text-xs outline-none font-bold tabular-nums"
-                        />
-                      </div>
-                      <div>
-                        <label
-                          htmlFor={`room-wid-${idx}`}
-                          className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-0.5"
-                        >
-                          Width (ft)
-                        </label>
-                        <input
-                          id={`room-wid-${idx}`}
-                          type="number"
-                          inputMode="decimal"
-                          step="0.5"
-                          min="0"
-                          autoComplete="off"
-                          value={room.wid ?? ''}
-                          onChange={(e) => updateRoom(idx, 'wid', e.target.value)}
-                          placeholder="W"
-                          className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-sm sm:text-xs outline-none font-bold tabular-nums"
-                        />
-                      </div>
-                      <div>
-                        <label
-                          htmlFor={`room-hgt-${idx}`}
-                          className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-0.5"
-                        >
-                          Height (opt.)
-                        </label>
-                        <input
-                          id={`room-hgt-${idx}`}
-                          type="number"
-                          inputMode="decimal"
-                          step="0.5"
-                          min="0"
-                          autoComplete="off"
-                          value={room.hgt ?? ''}
-                          onChange={(e) => updateRoom(idx, 'hgt', e.target.value)}
-                          placeholder="H"
-                          className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-sm sm:text-xs outline-none font-bold tabular-nums"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Subtle summary pills ONLY when paint specs or prep items are already set */}
-                    {(paintTagParts.length > 0 || roomPrepCount > 0) && (
-                      <div className="flex flex-wrap gap-1.5 pt-0.5">
-                        {paintTagParts.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setOpenDrawers((prev) => ({ ...prev, paintSpecs: true }))
-                            }
-                            className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer truncate max-w-full"
-                          >
-                            Paint: {paintTagParts.join(' • ')}
-                          </button>
-                        )}
-                        {roomPrepCount > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenDrawers((prev) => ({ ...prev, prepShopping: true }));
-                              setExpandedRoomPrep((prev) => ({ ...prev, [idx]: true }));
-                            }}
-                            className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] cursor-pointer"
-                          >
-                            ✓ {roomPrepCount} prep item{roomPrepCount === 1 ? '' : 's'}
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+            {/* Quick-Add Room Preset Pills (Horizontal Row) */}
+            <div
+              data-room-presets="true"
+              className="flex items-center gap-1.5 overflow-x-auto pb-1 -mx-0.5 px-0.5"
+            >
+              {ROOM_QUICK_PRESETS.map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  data-room-preset={preset.title}
+                  onClick={() => handleAddRoom(preset.title)}
+                  className="shrink-0 min-h-[34px] px-3 py-1.5 rounded-full bg-[var(--bg)] hover:bg-[var(--accent-soft)] border border-[var(--border)] hover:border-[var(--accent)] text-[11px] font-extrabold text-[var(--text)] hover:text-[var(--accent)] cursor-pointer active:scale-95 transition-all whitespace-nowrap"
+                >
+                  {preset.label}
+                </button>
+              ))}
             </div>
+
+            {/* Room Cards List (Empty on brand-new estimates until user adds one) */}
+            {rooms.length === 0 ? (
+              <div
+                data-empty-rooms="true"
+                className="bg-[var(--bg)] border border-dashed border-[var(--border)] rounded-xl p-4 text-center space-y-1"
+              >
+                <p className="text-xs font-bold text-[var(--text)]">No rooms or surfaces added yet</p>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Tap a quick preset above or add a blank room card below.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {rooms.map((room, idx) => {
+                  const roomSqft = computeRoomSqft(room);
+                  const roomExactGals = getRoomExactGals(room);
+                  const isCustomRoomGals = Boolean(room.og && parseFloat(room.og) > 0);
+                  const cleanProd = cleanOptionalSpec(room.prod);
+                  const cleanSheen = cleanOptionalSpec(room.sheen);
+                  const cleanColor = cleanOptionalSpec(room.color);
+                  const roomPrepCount = Array.isArray(room.prep) ? room.prep.length : 0;
+                  const paintTagParts = [cleanProd, cleanSheen, cleanColor].filter(Boolean);
+
+                  return (
+                    <div
+                      key={idx}
+                      data-room-card={idx}
+                      className="bg-[var(--bg)] border border-[var(--border)] rounded-xl p-3 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[10.5px] font-extrabold text-[var(--accent)] uppercase tracking-wide">
+                            Room #{idx + 1}
+                          </span>
+                          {roomSqft > 0 && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[var(--surface-subtle)] text-[var(--text)] border border-[var(--border)] tabular-nums">
+                              {roomSqft} sq ft
+                            </span>
+                          )}
+                          {roomExactGals > 0 && (
+                            <span
+                              data-room-exact-gal={idx}
+                              className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[var(--surface-subtle)] text-[var(--text-muted)] border border-[var(--border)] tabular-nums"
+                            >
+                              <span>{formatExactGallons(roomExactGals)} gal</span>
+                              {isCustomRoomGals && (
+                                <button
+                                  type="button"
+                                  onClick={() => resetRoomGallonsToAuto(idx)}
+                                  title="Reset room gallons to auto"
+                                  aria-label={`Reset Room ${idx + 1} gallons to auto`}
+                                  className="text-amber-300 hover:text-amber-200 cursor-pointer inline-flex items-center gap-0.5 font-extrabold"
+                                >
+                                  <span>Custom</span>
+                                  <RotateCcw className="w-2.5 h-2.5" />
+                                </button>
+                              )}
+                            </span>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => removeRoom(idx)}
+                          aria-label={`Remove Room ${idx + 1}`}
+                          className="min-h-[30px] px-2 rounded-lg text-red-400 hover:bg-red-500/10 font-bold text-[11px] flex items-center gap-1 cursor-pointer transition-colors"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span>Remove</span>
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 min-[420px]:grid-cols-[1fr_144px] gap-2">
+                        <div>
+                          <label
+                            htmlFor={`room-name-${idx}`}
+                            className="text-[9px] uppercase font-bold text-[var(--text-muted)] block mb-1"
+                          >
+                            Room / Area Name
+                          </label>
+                          <input
+                            id={`room-name-${idx}`}
+                            type="text"
+                            autoComplete="off"
+                            value={room.n}
+                            onChange={(e) => updateRoom(idx, 'n', e.target.value)}
+                            placeholder="e.g. Master Bedroom 14x16"
+                            className="w-full min-h-[40px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-2 text-sm sm:text-xs outline-none"
+                          />
+                        </div>
+
+                        <div>
+                          <div className="flex items-center justify-between gap-1 mb-1">
+                            <label
+                              htmlFor={`room-labor-${idx}`}
+                              className="text-[9px] uppercase font-bold text-[var(--text-muted)]"
+                            >
+                              Price ($)
+                            </label>
+                            <AutoCustomTag
+                              testId={`room-price-${idx}`}
+                              isCustom={Boolean(room.manualPrice)}
+                              autoHint={roomSqft > 0 ? `$${paintRate}/sf` : undefined}
+                              resetTitle="Reset room labor price to auto-calculation"
+                              onReset={() => resetRoomPriceToAuto(idx)}
+                            />
+                          </div>
+                          <input
+                            id={`room-labor-${idx}`}
+                            type="number"
+                            inputMode="decimal"
+                            autoComplete="off"
+                            value={room.r || ''}
+                            onChange={(e) =>
+                              updateRoom(
+                                idx,
+                                'r',
+                                e.target.value === '' ? 0 : parseFloat(e.target.value) || 0
+                              )
+                            }
+                            placeholder="Auto"
+                            className="w-full min-h-[40px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-2 text-sm sm:text-xs outline-none font-bold tabular-nums"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Structured Room Dimensions (Length x Width x Height) */}
+                      <div className="grid grid-cols-3 gap-2">
+                        <div>
+                          <label
+                            htmlFor={`room-len-${idx}`}
+                            className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-0.5"
+                          >
+                            Length (ft)
+                          </label>
+                          <input
+                            id={`room-len-${idx}`}
+                            type="number"
+                            inputMode="decimal"
+                            step="0.5"
+                            min="0"
+                            autoComplete="off"
+                            value={room.len ?? ''}
+                            onChange={(e) => updateRoom(idx, 'len', e.target.value)}
+                            placeholder="L"
+                            className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-sm sm:text-xs outline-none font-bold tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor={`room-wid-${idx}`}
+                            className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-0.5"
+                          >
+                            Width (ft)
+                          </label>
+                          <input
+                            id={`room-wid-${idx}`}
+                            type="number"
+                            inputMode="decimal"
+                            step="0.5"
+                            min="0"
+                            autoComplete="off"
+                            value={room.wid ?? ''}
+                            onChange={(e) => updateRoom(idx, 'wid', e.target.value)}
+                            placeholder="W"
+                            className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-sm sm:text-xs outline-none font-bold tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor={`room-hgt-${idx}`}
+                            className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-0.5"
+                          >
+                            Height (opt.)
+                          </label>
+                          <input
+                            id={`room-hgt-${idx}`}
+                            type="number"
+                            inputMode="decimal"
+                            step="0.5"
+                            min="0"
+                            autoComplete="off"
+                            value={room.hgt ?? ''}
+                            onChange={(e) => updateRoom(idx, 'hgt', e.target.value)}
+                            placeholder="H"
+                            className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-sm sm:text-xs outline-none font-bold tabular-nums"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Subtle summary pills ONLY when paint specs or prep items are already set */}
+                      {(paintTagParts.length > 0 || roomPrepCount > 0) && (
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          {paintTagParts.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOpenDrawers((prev) => ({ ...prev, paintSpecs: true }))
+                              }
+                              className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer truncate max-w-full"
+                            >
+                              Paint: {paintTagParts.join(' • ')}
+                            </button>
+                          )}
+                          {roomPrepCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenDrawers((prev) => ({ ...prev, prepShopping: true }));
+                                setExpandedRoomPrep((prev) => ({ ...prev, [idx]: true }));
+                              }}
+                              className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] cursor-pointer"
+                            >
+                              ✓ {roomPrepCount} prep item{roomPrepCount === 1 ? '' : 's'}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
 
             <button
               type="button"
-              onClick={handleAddRoom}
+              data-add-blank-room-btn="true"
+              onClick={() => handleAddRoom('')}
               className="w-full min-h-[44px] py-2.5 bg-[var(--bg)] hover:bg-[var(--border)]/50 border border-dashed border-[var(--border)] hover:border-[var(--accent)] rounded-xl text-xs font-extrabold text-[var(--accent)] cursor-pointer flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all"
             >
               <Plus className="w-4 h-4" />
@@ -1931,22 +2176,27 @@ export const JobModal: React.FC<JobModalProps> = ({
 
           {/* SECONDARY ACCORDION DRAWERS (All Collapsed by Default) */}
           <div className="space-y-2.5" data-secondary-accordions="true">
-            {/* DRAWER 1: Prep & Shopping List Checklist */}
+            {/* DRAWER 1: Prep & Shopping List Checklist (Filtered by Interior / Exterior) */}
             <AccordionDrawer
               id="prep-shopping"
               title="Prep & Shopping List Checklist"
-              subtitle="Job prep, room checklists, repairs & shopping list"
+              subtitle={`${jobType === 'EXTERIOR' ? 'Exterior' : 'Interior'} prep, room checklists, repairs & shopping list`}
               badge={prepSummaryBadge}
               icon={<ClipboardCheck className="w-4 h-4" />}
               isOpen={openDrawers.prepShopping}
               onToggle={() => toggleDrawer('prepShopping')}
             >
-              {/* Quick-Tap Job Prep & Setup Checklist */}
+              {/* Quick-Tap Job Prep & Setup Checklist (Filtered by Job Mode) */}
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-[10px] uppercase font-extrabold text-[var(--accent)] tracking-wider">
-                    Quick-Tap Job Prep &amp; Setup Checklist
-                  </label>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <label className="text-[10px] uppercase font-extrabold text-[var(--accent)] tracking-wider">
+                      {jobType === 'EXTERIOR' ? 'Exterior' : 'Interior'} Prep &amp; Setup Checklist
+                    </label>
+                    <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-[var(--bg)] border border-[var(--border)] text-[var(--text-muted)]">
+                      {jobType}
+                    </span>
+                  </div>
                   {hasAnyCheckedPrepLine(prepScope) && (
                     <button
                       type="button"
@@ -1958,8 +2208,8 @@ export const JobModal: React.FC<JobModalProps> = ({
                   )}
                 </div>
 
-                <div className="space-y-2">
-                  {PREP_CHECKLIST_CATEGORIES.map((category) => (
+                <div className="space-y-2" data-prep-checklist-mode={jobType}>
+                  {filteredPrepCategories.map((category) => (
                     <div
                       key={category.id}
                       className="bg-[var(--bg)] border border-[var(--border)] rounded-xl p-2.5 space-y-2"
@@ -2056,7 +2306,7 @@ export const JobModal: React.FC<JobModalProps> = ({
 
                         {isRoomPrepOpen && (
                           <div className="p-2.5 border-t border-[var(--border)] space-y-2.5 bg-[var(--surface)]/60">
-                            {PREP_CHECKLIST_CATEGORIES.map((category) => (
+                            {filteredPrepCategories.map((category) => (
                               <div key={category.id} className="space-y-1.5">
                                 <div className="text-[9.5px] font-extrabold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1">
                                   <span>{category.icon}</span>
@@ -2133,7 +2383,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                 </div>
 
                 <div className="flex flex-wrap gap-1.5">
-                  {SURFACE_REPAIR_PRESETS.map((preset) => (
+                  {filteredRepairPresets.map((preset) => (
                     <button
                       key={preset.label}
                       type="button"
@@ -2233,217 +2483,305 @@ export const JobModal: React.FC<JobModalProps> = ({
             <AccordionDrawer
               id="paint-specs"
               title="Paint Sheen, Product & Color Details"
-              subtitle="Per-room paint products, colors, sheens & coatings pricing"
+              subtitle="Per-room products, colors, sheens & whole-gallon pricing"
               badge={paintSummaryBadge}
               icon={<Paintbrush className="w-4 h-4" />}
               isOpen={openDrawers.paintSpecs}
               onToggle={() => toggleDrawer('paintSpecs')}
             >
               {/* Per-Room Paint Spec Cards */}
-              <div className="space-y-2.5">
-                {rooms.map((room, idx) => {
-                  const cleanProd = cleanOptionalSpec(room.prod);
-                  const cleanSheen = cleanOptionalSpec(room.sheen);
-                  const hasCustomLegacyProd =
-                    Boolean(cleanProd) &&
-                    !(PAINT_PRODUCT_OPTIONS as readonly string[]).includes(cleanProd);
-                  const isCustomProdActive = Boolean(customProductMode[idx]);
-                  const hasCustomLegacySheen =
-                    Boolean(cleanSheen) &&
-                    !(PAINT_SHEEN_OPTIONS as readonly string[]).includes(cleanSheen);
+              {rooms.length === 0 ? (
+                <div className="bg-[var(--bg)] border border-dashed border-[var(--border)] rounded-xl p-3 text-center text-xs text-[var(--text-muted)]">
+                  Add a room above to set paint product, color, sheen, or custom gallon overrides.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {rooms.map((room, idx) => {
+                    const cleanProd = cleanOptionalSpec(room.prod);
+                    const cleanSheen = cleanOptionalSpec(room.sheen);
+                    const hasCustomLegacyProd =
+                      Boolean(cleanProd) &&
+                      !(PAINT_PRODUCT_OPTIONS as readonly string[]).includes(cleanProd);
+                    const isCustomProdActive = Boolean(customProductMode[idx]);
+                    const hasCustomLegacySheen =
+                      Boolean(cleanSheen) &&
+                      !(PAINT_SHEEN_OPTIONS as readonly string[]).includes(cleanSheen);
+                    const roomExactGals = getRoomExactGals(room);
+                    const isCustomRoomGals = Boolean(room.og && parseFloat(room.og) > 0);
 
-                  return (
-                    <div
-                      key={idx}
-                      className="bg-[var(--bg)] border border-[var(--border)] rounded-xl p-3 space-y-2.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-extrabold text-[var(--text)] truncate">
-                          {room.n.trim() || `Room #${idx + 1}`}
-                        </span>
-                        <span className="text-[10.5px] font-bold text-[var(--accent)] shrink-0 tabular-nums">
-                          {getRoomPaintGals(room)} Gal (2 coats)
-                        </span>
-                      </div>
+                    return (
+                      <div
+                        key={idx}
+                        className="bg-[var(--bg)] border border-[var(--border)] rounded-xl p-3 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold text-[var(--text)] truncate">
+                            {room.n.trim() || `Room #${idx + 1}`}
+                          </span>
+                          <span className="text-[10.5px] font-bold text-[var(--accent)] shrink-0 tabular-nums">
+                            {formatExactGallons(roomExactGals)} gal (exact, 2 coats)
+                          </span>
+                        </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <div>
-                          <label className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-1">
-                            Product
-                          </label>
-                          {!isCustomProdActive ? (
-                            <select
-                              autoComplete="off"
-                              value={cleanProd}
-                              onChange={(e) => {
-                                if (e.target.value === '__CUSTOM__') {
-                                  setCustomProductMode((prev) => ({ ...prev, [idx]: true }));
-                                  updateRoom(idx, 'prod', '');
-                                } else {
-                                  updateRoom(idx, 'prod', e.target.value);
-                                }
-                              }}
-                              className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-xs outline-none font-semibold cursor-pointer"
-                            >
-                              <option value="">Select Product...</option>
-                              {PAINT_PRODUCT_OPTIONS.map((prodOpt) => (
-                                <option key={prodOpt} value={prodOpt}>
-                                  {prodOpt}
-                                </option>
-                              ))}
-                              {hasCustomLegacyProd && cleanProd && (
-                                <option value={cleanProd}>{cleanProd}</option>
-                              )}
-                              <option value="__CUSTOM__">Other / Custom...</option>
-                            </select>
-                          ) : (
-                            <div className="flex gap-1">
-                              <input
-                                type="text"
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <div>
+                            <label className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-1">
+                              Product
+                            </label>
+                            {!isCustomProdActive ? (
+                              <select
                                 autoComplete="off"
                                 value={cleanProd}
-                                onChange={(e) => updateRoom(idx, 'prod', e.target.value)}
-                                placeholder="Type product..."
-                                className="flex-1 min-w-0 min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-xs outline-none"
-                              />
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setCustomProductMode((prev) => ({ ...prev, [idx]: false }))
-                                }
-                                className="px-2 bg-[var(--surface-subtle)] border border-[var(--border)] rounded-lg text-xs font-bold text-[var(--text-muted)] cursor-pointer"
-                                title="Back to product dropdown"
+                                onChange={(e) => {
+                                  if (e.target.value === '__CUSTOM__') {
+                                    setCustomProductMode((prev) => ({ ...prev, [idx]: true }));
+                                    updateRoom(idx, 'prod', '');
+                                  } else {
+                                    updateRoom(idx, 'prod', e.target.value);
+                                  }
+                                }}
+                                className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-xs outline-none font-semibold cursor-pointer"
                               >
-                                ↩
-                              </button>
-                            </div>
-                          )}
-                        </div>
-
-                        <div>
-                          <label className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-1">
-                            Color
-                          </label>
-                          <input
-                            type="text"
-                            autoComplete="off"
-                            value={room.color || ''}
-                            onChange={(e) => updateRoom(idx, 'color', e.target.value)}
-                            placeholder="e.g. SW 7015"
-                            className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-xs outline-none"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-1">
-                            Sheen
-                          </label>
-                          <select
-                            autoComplete="off"
-                            value={cleanSheen}
-                            onChange={(e) => updateRoom(idx, 'sheen', e.target.value)}
-                            className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-xs outline-none font-semibold cursor-pointer"
-                          >
-                            <option value="">Select Sheen...</option>
-                            {PAINT_SHEEN_OPTIONS.map((sheenOpt) => (
-                              <option key={sheenOpt} value={sheenOpt}>
-                                {sheenOpt}
-                              </option>
-                            ))}
-                            {hasCustomLegacySheen && cleanSheen && (
-                              <option value={cleanSheen}>{cleanSheen}</option>
+                                <option value="">Select Product...</option>
+                                {PAINT_PRODUCT_OPTIONS.map((prodOpt) => (
+                                  <option key={prodOpt} value={prodOpt}>
+                                    {prodOpt}
+                                  </option>
+                                ))}
+                                {hasCustomLegacyProd && cleanProd && (
+                                  <option value={cleanProd}>{cleanProd}</option>
+                                )}
+                                <option value="__CUSTOM__">Other / Custom...</option>
+                              </select>
+                            ) : (
+                              <div className="flex gap-1">
+                                <input
+                                  type="text"
+                                  autoComplete="off"
+                                  value={cleanProd}
+                                  onChange={(e) => updateRoom(idx, 'prod', e.target.value)}
+                                  placeholder="Type product..."
+                                  className="flex-1 min-w-0 min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCustomProductMode((prev) => ({ ...prev, [idx]: false }))
+                                  }
+                                  className="px-2 bg-[var(--surface-subtle)] border border-[var(--border)] rounded-lg text-xs font-bold text-[var(--text-muted)] cursor-pointer"
+                                  title="Back to product dropdown"
+                                >
+                                  ↩
+                                </button>
+                              </div>
                             )}
-                          </select>
-                        </div>
-                      </div>
+                          </div>
 
-                      <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2 items-center pt-1">
-                        <div>
-                          <label className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-1">
-                            Override Paint (Gals)
+                          <div>
+                            <label className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-1">
+                              Color
+                            </label>
+                            <input
+                              type="text"
+                              autoComplete="off"
+                              value={room.color || ''}
+                              onChange={(e) => updateRoom(idx, 'color', e.target.value)}
+                              placeholder="e.g. SW 7015"
+                              className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-1">
+                              Sheen
+                            </label>
+                            <select
+                              autoComplete="off"
+                              value={cleanSheen}
+                              onChange={(e) => updateRoom(idx, 'sheen', e.target.value)}
+                              className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-xs outline-none font-semibold cursor-pointer"
+                            >
+                              <option value="">Select Sheen...</option>
+                              {PAINT_SHEEN_OPTIONS.map((sheenOpt) => (
+                                <option key={sheenOpt} value={sheenOpt}>
+                                  {sheenOpt}
+                                </option>
+                              ))}
+                              {hasCustomLegacySheen && cleanSheen && (
+                                <option value={cleanSheen}>{cleanSheen}</option>
+                              )}
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2 items-end pt-1">
+                          <div>
+                            <div className="flex items-center justify-between gap-1 mb-1">
+                              <label
+                                htmlFor={`room-og-${idx}`}
+                                className="text-[8.5px] uppercase font-bold text-[var(--text-muted)]"
+                              >
+                                Room Gallons
+                              </label>
+                              <AutoCustomTag
+                                testId={`room-gal-${idx}`}
+                                isCustom={isCustomRoomGals}
+                                resetTitle="Reset room gallons to formula auto-calculation"
+                                onReset={() => resetRoomGallonsToAuto(idx)}
+                              />
+                            </div>
+                            <input
+                              id={`room-og-${idx}`}
+                              type="number"
+                              step="0.1"
+                              min="0"
+                              inputMode="decimal"
+                              autoComplete="off"
+                              value={room.og || ''}
+                              onChange={(e) => updateRoom(idx, 'og', e.target.value)}
+                              placeholder={`Auto (${formatExactGallons(roomExactGals)} gal)`}
+                              className="w-full min-h-[36px] bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-xs outline-none font-bold tabular-nums"
+                            />
+                          </div>
+                          <label className="flex items-center gap-2 pb-1.5 cursor-pointer text-xs text-[var(--text-muted)] font-semibold">
+                            <input
+                              type="checkbox"
+                              checked={room.sp !== false}
+                              onChange={(e) => updateRoom(idx, 'sp', e.target.checked)}
+                              className="w-4 h-4 rounded"
+                            />
+                            <span>Show paint on estimate</span>
                           </label>
-                          <input
-                            type="number"
-                            step="0.5"
-                            inputMode="decimal"
-                            autoComplete="off"
-                            value={room.og || ''}
-                            onChange={(e) => updateRoom(idx, 'og', e.target.value)}
-                            placeholder="Auto"
-                            className="w-full min-h-[36px] bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-xs outline-none font-bold tabular-nums"
-                          />
                         </div>
-                        <label className="flex items-center gap-2 pt-3 cursor-pointer text-xs text-[var(--text-muted)] font-semibold">
-                          <input
-                            type="checkbox"
-                            checked={room.sp !== false}
-                            onChange={(e) => updateRoom(idx, 'sp', e.target.checked)}
-                            className="w-4 h-4 rounded"
-                          />
-                          <span>Show paint on estimate</span>
-                        </label>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
+              )}
 
-              {/* Unified Coatings, Sundries & Rates Calculator (Single Source of Truth) */}
-              <div className="bg-[var(--bg)] border border-[var(--accent-border)] rounded-xl p-3 space-y-3">
-                <div className="flex items-center justify-between gap-2">
+              {/* Unified Whole-Gallon Coatings, Sundries & Rates Calculator */}
+              <div
+                data-coatings-totaler="true"
+                className="bg-[var(--bg)] border border-[var(--accent-border)] rounded-xl p-3 space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-[10.5px] font-black uppercase text-[var(--accent)] tracking-wider">
-                    Coatings &amp; Materials Totaler
+                    Whole-Gallon Coatings Totaler
                   </span>
                   <span className="text-[10px] font-bold text-[var(--text-muted)]">
-                    2 Full Coats
+                    Always rounds up (Math.ceil)
                   </span>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 bg-[var(--surface)] p-2.5 rounded-xl border border-[var(--border)] items-center text-center">
-                  <div>
-                    <span className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block">
-                      Total Gallons
-                    </span>
-                    <span className="text-sm sm:text-base font-black text-[var(--accent)] tabular-nums">
-                      {totalPaintGals} Gal
-                    </span>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-[var(--surface)] p-2.5 rounded-xl border border-[var(--border)]">
+                  {/* Whole Gallons Rounded Up */}
+                  <div className="bg-[var(--bg)]/70 rounded-lg p-2 border border-[var(--border)]/70 space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[8.5px] uppercase font-bold text-[var(--text-muted)]">
+                        Billed Gallons
+                      </span>
+                      <AutoCustomTag
+                        testId="project-gallons"
+                        isCustom={hasAnyCustomRoomGallons}
+                        resetTitle="Clear all room gallon overrides"
+                        onReset={resetAllRoomGallonsToAuto}
+                      />
+                    </div>
+                    <div
+                      data-totaler-rounded-gallons="true"
+                      className="text-base font-black text-[var(--accent)] tabular-nums"
+                    >
+                      {totalPaintGals} {totalPaintGals === 1 ? 'Full Gal' : 'Full Gals'}
+                    </div>
+                    {exactPaintGals > 0 && exactPaintGals !== totalPaintGals && (
+                      <div className="text-[9.5px] font-semibold text-[var(--text-muted)] tabular-nums">
+                        {formatExactGallons(exactPaintGals)} exact → {totalPaintGals} full
+                      </div>
+                    )}
                   </div>
-                  <div>
-                    <label className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-0.5">
-                      Price ($/gal)
-                    </label>
-                    <div className="flex items-center justify-center gap-1">
-                      <span className="text-xs font-bold text-[var(--text)]">$</span>
+
+                  {/* Price per Gallon ($65 Int / $75 Ext default) */}
+                  <div className="bg-[var(--bg)]/70 rounded-lg p-2 border border-[var(--border)]/70 space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <label
+                        htmlFor="paint-price-per-gal"
+                        className="text-[8.5px] uppercase font-bold text-[var(--text-muted)]"
+                      >
+                        Rate ($/gal)
+                      </label>
+                      <AutoCustomTag
+                        testId="paint-gal-rate"
+                        isCustom={manualPaintPrice}
+                        resetTitle={`Reset to ${jobType === 'EXTERIOR' ? 'Exterior $75' : 'Interior $65'}/gal`}
+                        onReset={() => {
+                          setPaintPricePerGal(getDefaultPaintPricePerGal(jobType));
+                          setManualPaintPrice(false);
+                        }}
+                      />
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <span className="text-xs font-bold text-[var(--text-muted)]">$</span>
                       <input
+                        id="paint-price-per-gal"
                         type="number"
                         inputMode="decimal"
                         autoComplete="off"
                         value={paintPricePerGal}
-                        onChange={(e) => setPaintPricePerGal(parseFloat(e.target.value) || 0)}
-                        className="w-14 bg-[var(--bg)] border border-[var(--border)] rounded-md px-1.5 py-1 text-xs font-bold text-[var(--text)] outline-none text-center tabular-nums"
+                        onChange={(e) => {
+                          const nextVal = parseFloat(e.target.value) || 0;
+                          setPaintPricePerGal(nextVal);
+                          setManualPaintPrice(nextVal !== getDefaultPaintPricePerGal(jobType));
+                        }}
+                        className="w-full min-h-[32px] bg-[var(--surface)] border border-[var(--border)] rounded-md px-2 py-1 text-xs font-black text-[var(--text)] outline-none tabular-nums"
                       />
                     </div>
                   </div>
-                  <div>
-                    <span className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block">
-                      Coatings
-                    </span>
-                    <span className="text-sm sm:text-base font-black text-[#30d158] tabular-nums">
-                      {matsIncluded ? 'INCL.' : `$${effectiveMatCost}`}
-                    </span>
+
+                  {/* Coatings Cost ($) — Directly Editable with Auto / Custom ↺ */}
+                  <div className="bg-[var(--bg)]/70 rounded-lg p-2 border border-[var(--border)]/70 space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <label
+                        htmlFor="coatings-total-input"
+                        className="text-[8.5px] uppercase font-bold text-[var(--text-muted)]"
+                      >
+                        Coatings ($)
+                      </label>
+                      {!matsIncluded && (
+                        <AutoCustomTag
+                          testId="coatings-cost"
+                          isCustom={!autoCalcCoatings}
+                          resetTitle="Reset coatings total to Whole Gallons × Rate"
+                          onReset={() => {
+                            setAutoCalcCoatings(true);
+                            setMatVal(autoCoatingsCost);
+                          }}
+                        />
+                      )}
+                    </div>
+                    {matsIncluded ? (
+                      <div className="text-base font-black text-[#30d158] pt-0.5">INCLUDED</div>
+                    ) : (
+                      <div className="flex items-center gap-1">
+                        <span className="text-xs font-bold text-[#30d158]">$</span>
+                        <input
+                          id="coatings-total-input"
+                          type="number"
+                          inputMode="decimal"
+                          autoComplete="off"
+                          value={autoCalcCoatings ? autoCoatingsCost : matVal}
+                          onChange={(e) => {
+                            const val = parseFloat(e.target.value) || 0;
+                            setMatVal(val);
+                            setAutoCalcCoatings(false);
+                          }}
+                          className="w-full min-h-[32px] bg-[var(--surface)] border border-[var(--border)] rounded-md px-2 py-1 text-xs font-black text-[#30d158] outline-none tabular-nums"
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                  <label className="flex items-center gap-2 cursor-pointer font-bold text-[var(--text)]">
-                    <input
-                      type="checkbox"
-                      checked={autoCalcCoatings}
-                      onChange={(e) => setAutoCalcCoatings(e.target.checked)}
-                      className="w-4 h-4 rounded"
-                    />
-                    <span>Auto-multiply gallons × price</span>
-                  </label>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <label className="flex items-center gap-2 cursor-pointer font-bold text-[#30d158]">
                     <input
                       type="checkbox"
@@ -2451,25 +2789,14 @@ export const JobModal: React.FC<JobModalProps> = ({
                       onChange={(e) => setMatsIncluded(e.target.checked)}
                       className="w-4 h-4 rounded"
                     />
-                    <span>Materials Included ($0)</span>
+                    <span>Materials Included in Scope ($0)</span>
                   </label>
+                  {!matsIncluded && (
+                    <span className="text-[10.5px] font-semibold text-[var(--text-muted)] tabular-nums">
+                      {totalPaintGals} full gal × ${paintPricePerGal}/gal = ${autoCoatingsCost}
+                    </span>
+                  )}
                 </div>
-
-                {!autoCalcCoatings && !matsIncluded && (
-                  <div>
-                    <label className="text-[9px] uppercase font-bold text-[var(--text-muted)] block mb-1">
-                      Manual Coatings Override ($)
-                    </label>
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      autoComplete="off"
-                      value={matVal}
-                      onChange={(e) => setMatVal(parseFloat(e.target.value) || 0)}
-                      className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-xs outline-none font-bold tabular-nums"
-                    />
-                  </div>
-                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 border-t border-[var(--border)]/70">
                   <div>
@@ -2779,9 +3106,11 @@ export const JobModal: React.FC<JobModalProps> = ({
                   <span className="text-[10px] font-bold text-[var(--accent-secondary)] uppercase tracking-wider truncate">
                     IRS Mileage Deduction ({HOME_BASE.address})
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => {
+                  <AutoCustomTag
+                    testId="mileage-rt"
+                    isCustom={manualMiles}
+                    resetTitle="Recalculate round-trip mileage from Home Base"
+                    onReset={() => {
                       const combinedAddr = formatAddressParts({
                         street: clientStreet,
                         city: clientCity,
@@ -2795,12 +3124,9 @@ export const JobModal: React.FC<JobModalProps> = ({
                       );
                       setManualMiles(false);
                       setRtMiles(recalced);
-                      onToast(`✔ Round-trip mileage updated: ${recalced} mi`);
+                      onToast(`✔ Round-trip mileage reset: ${recalced} mi`);
                     }}
-                    className="text-[10px] font-bold text-[var(--accent)] hover:underline cursor-pointer shrink-0"
-                  >
-                    ↻ Recalc
-                  </button>
+                  />
                 </div>
 
                 <div className="grid grid-cols-3 gap-2 items-end">
@@ -2945,19 +3271,27 @@ export const JobModal: React.FC<JobModalProps> = ({
           </div>
         </div>
 
-        {/* ZONE 3: Sticky Bottom Summary & Single Primary Action Bar */}
+        {/* ZONE 3: Sticky Bottom Summary (Live Estimate Total + Rounded Whole Gallons) & Single Primary Button */}
         <footer
           data-sticky-estimate-bar="true"
           className="shrink-0 bg-[var(--surface)]/95 backdrop-blur-md border-t border-[var(--border)] px-3.5 sm:px-5 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-8px_24px_rgba(0,0,0,0.3)] z-20"
         >
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center justify-between gap-2.5 sm:gap-3">
             <div className="min-w-0 shrink-0">
-              <div className="text-[9.5px] sm:text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-muted)] leading-tight">
-                {activeDocMode === 'FINAL_BILL' ? 'Final Bill Total' : 'Estimate Total'}
+              <div className="flex items-center gap-1.5">
+                <span className="text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-muted)] leading-tight">
+                  {activeDocMode === 'FINAL_BILL' ? 'Final Bill' : 'Estimate Total'}
+                </span>
+                <span
+                  data-live-rounded-gallons="true"
+                  className="text-[9.5px] font-black px-1.5 py-0.5 rounded-md bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)] tabular-nums leading-none whitespace-nowrap"
+                >
+                  {totalPaintGals} {totalPaintGals === 1 ? 'Gal' : 'Gals'}
+                </span>
               </div>
               <div
                 data-live-estimate-total="true"
-                className={`text-xl sm:text-2xl font-black tabular-nums leading-tight ${
+                className={`text-xl sm:text-2xl font-black tabular-nums leading-tight mt-0.5 ${
                   activeDocMode === 'FINAL_BILL' ? 'text-[#30d158]' : 'text-[var(--text)]'
                 }`}
               >
@@ -2977,7 +3311,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                   : 'bg-[#f1c40f] hover:bg-[#e5ba0e] text-[#111111]'
               }`}
             >
-              <FileText className="w-4 h-4 shrink-0 hidden min-[370px]:block" />
+              <FileText className="w-4 h-4 shrink-0 hidden min-[390px]:block" />
               <span>
                 {activeDocMode === 'FINAL_BILL'
                   ? 'Save & Preview Final Bill PDF'

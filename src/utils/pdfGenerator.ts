@@ -3,8 +3,11 @@ import { Customer, JobProject, PrintSettings, SystemConstants } from '../types';
 import {
   resolvePrepOptionScopeText,
   cleanOptionalSpec,
-  computeRoomGallons,
-  computeRoomSqft,
+  computeRoomExactGallons,
+  computeProjectPaintGallons,
+  formatExactGallons,
+  INTERIOR_DEFAULT_GAL_RATE,
+  EXTERIOR_DEFAULT_GAL_RATE,
   applySnapshotToJobForPdf,
   getLocalTodayIso,
   getCustomerPipelineStage,
@@ -299,29 +302,20 @@ export async function generateEstimateOrBillPdf(
   const contentWidth = pageWidth - margin * 2; // 532 pt
   const rightMargin = pageWidth - margin;
 
-  // Financial & paint calculations
+  // Financial & paint calculations (sum exact fractional room gallons, then ALWAYS round UP via Math.ceil)
+  const spreadRate = constants.spreadRate || 350;
   const repairRate = Math.round(job.repairRate || constants.repairRate || 75);
   let laborOnly = 0;
-  let computedPaintGals = 0;
-  let totalSqft = 0;
 
   (job.rooms || []).forEach((r) => {
     const roomPrice = Math.round(Number(r.r) || 0);
     laborOnly += roomPrice;
-
-    if (r.og && parseFloat(r.og) > 0) {
-      computedPaintGals += parseFloat(r.og);
-    } else {
-      const sqft = computeRoomSqft(r);
-      if (sqft > 0) {
-        totalSqft += sqft;
-      }
-    }
   });
 
-  if (totalSqft > 0 && computedPaintGals === 0) {
-    computedPaintGals = Math.ceil((totalSqft * 2) / (constants.spreadRate || 350));
-  }
+  const { roundedTotal: computedPaintGals } = computeProjectPaintGallons(
+    job.rooms || [],
+    spreadRate
+  );
 
   let repHrs = 0;
   (job.repairs || []).forEach((rep) => {
@@ -335,13 +329,22 @@ export async function generateEstimateOrBillPdf(
   const dAmt = dType === 'PCT' ? Math.round(laborOnly * (dVal / 100)) : Math.round(dVal);
   const finalLabor = laborOnly - dAmt;
 
-  const perGalPrice = Math.round(constants.paintCostPerGal || 65);
+  const jobType = job.jobType === 'EXTERIOR' ? 'EXTERIOR' : 'INTERIOR';
+  const perGalPrice = Math.round(
+    job.paintPricePerGal && Number(job.paintPricePerGal) > 0
+      ? Number(job.paintPricePerGal)
+      : jobType === 'EXTERIOR'
+      ? EXTERIOR_DEFAULT_GAL_RATE
+      : constants.paintCostPerGal || INTERIOR_DEFAULT_GAL_RATE
+  );
   let matCost = 0;
   if (!job.matsIncluded) {
-    if (job.matVal && Number(job.matVal) > 0) {
-      matCost = Math.round(Number(job.matVal));
+    if (job.manualCoatingsOverride && job.matVal !== undefined) {
+      matCost = Math.round(Number(job.matVal) || 0);
     } else if (computedPaintGals > 0) {
       matCost = Math.round(computedPaintGals * perGalPrice);
+    } else if (job.matVal && Number(job.matVal) > 0) {
+      matCost = Math.round(Number(job.matVal));
     }
   }
 
@@ -490,7 +493,7 @@ export async function generateEstimateOrBillPdf(
       const roomPrice = Math.round(Number(r.r) || 0);
       const showLinePaint = r.sp !== false;
 
-      const currentRoomGals = computeRoomGallons(r, constants.spreadRate || 350);
+      const currentRoomGals = computeRoomExactGallons(r, spreadRate);
       const safeProd = cleanOptionalSpec(r.prod);
       const safeSheen = cleanOptionalSpec(r.sheen);
       const safeColor = cleanOptionalSpec(r.color);
@@ -500,8 +503,9 @@ export async function generateEstimateOrBillPdf(
       if (showLinePaint && (currentRoomGals > 0 || safeProd || safeSheen || safeColor)) {
         const paintParts: string[] = [];
         if (currentRoomGals > 0) {
+          const galText = formatExactGallons(currentRoomGals);
           paintParts.push(
-            `Amount of paint: ${currentRoomGals} ${currentRoomGals === 1 ? 'Gallon' : 'Gallons'}`
+            `Paint est.: ${galText} ${galText === '1' ? 'Gal' : 'Gals'}`
           );
         }
         if (safeProd) paintParts.push(safeProd);
@@ -697,15 +701,16 @@ export async function generateEstimateOrBillPdf(
     drawItemizationRow(`Repair Labor (${repHrs} hrs @ $${repairRate}/hr)`, `$${repairLaborTotal}`);
   }
 
-  // Coatings & Sundries
+  // Coatings & Sundries (Always billed in rounded-up whole gallons)
+  const fullGalUnit = computedPaintGals === 1 ? 'Full Gallon' : 'Full Gallons';
   if (job.matsIncluded) {
     drawItemizationRow(
-      `Coatings & Materials ${computedPaintGals > 0 ? `(${computedPaintGals} Gal Est.)` : ''}`,
+      `Coatings & Materials ${computedPaintGals > 0 ? `(${computedPaintGals} ${fullGalUnit} Est.)` : ''}`,
       'INCLUDED'
     );
   } else {
     drawItemizationRow(
-      `Coatings (${computedPaintGals} Gal Est. @ $${perGalPrice}/gal)`,
+      `Coatings (${computedPaintGals} ${fullGalUnit} @ $${perGalPrice}/gal)`,
       `$${matCost}`
     );
     drawItemizationRow('Sundries', `$${sundriesCost}`);
@@ -758,9 +763,13 @@ export async function generateEstimateOrBillPdf(
   doc.rect(margin, y, contentWidth, 26, 'S');
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
+  doc.setFontSize(9.5);
   doc.setTextColor(0, 0, 0);
-  doc.text('PROJECT SUMMARY', margin + 12, y + 17);
+  const summaryLeftLabel =
+    computedPaintGals > 0
+      ? `PROJECT SUMMARY  •  ${computedPaintGals} ${computedPaintGals === 1 ? 'FULL GALLON' : 'FULL GALLONS'} PAINT`
+      : 'PROJECT SUMMARY';
+  doc.text(summaryLeftLabel, margin + 12, y + 17);
 
   doc.setFontSize(13);
   doc.text(`${labelTitle} ${labelVal}`, rightMargin - 12, y + 18, { align: 'right' });

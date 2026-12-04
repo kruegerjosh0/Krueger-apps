@@ -9,6 +9,7 @@ import {
 } from '../types';
 import {
   computeProjectPaintGallons,
+  computeRepairsBreakdown,
   getCustomerPipelineStage,
   isJobCompletedOrPaid,
   isJobScheduled,
@@ -208,12 +209,8 @@ export function computeJobFinancials(
     spreadRate
   );
 
-  let repHrs = 0;
-  (job.repairs || []).forEach((rep) => {
-    repHrs += parseFloat(String(rep.h)) || 0;
-  });
   const repairRate = job.repairRate || constants.repairRate || 75;
-  const repairLaborTotal = Math.round(repHrs * repairRate);
+  const repairLaborTotal = computeRepairsBreakdown(job.repairs, repairRate).totalCost;
 
   const dVal = parseFloat(String(job.disc)) || 0;
   const dAmt =

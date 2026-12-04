@@ -3,6 +3,7 @@ import {
   JobProject,
   JobSurfaceType,
   ProjectDocumentSnapshot,
+  RepairItem,
   RoomArea,
   SystemConstants,
 } from '../types';
@@ -1044,9 +1045,75 @@ export function normalizeLegacyJob(job: JobProject): JobProject {
   };
 }
 
+export function computeRepairLineAutoTotal(rep: RepairItem, repairRate: number): number {
+  const hours = Math.max(0, parseFloat(String(rep.h)) || 0);
+  const rate = Math.max(0, Number(repairRate) || 0);
+  const mats = Math.max(0, parseFloat(String(rep.m)) || 0);
+  return Math.round(hours * rate + mats);
+}
+
+export function computeRepairLineTotal(rep: RepairItem, repairRate: number): number {
+  if (
+    rep.manualCost &&
+    rep.cost !== undefined &&
+    rep.cost !== null &&
+    Number.isFinite(Number(rep.cost))
+  ) {
+    return Math.max(0, Math.round(Number(rep.cost)));
+  }
+  return computeRepairLineAutoTotal(rep, repairRate);
+}
+
+export interface RepairsBreakdown {
+  totalHours: number;
+  laborOnlyTotal: number;
+  materialsTotal: number;
+  totalCost: number;
+  hasManualOverride: boolean;
+}
+
+export function computeRepairsBreakdown(
+  repairs: RepairItem[] | undefined | null,
+  repairRate: number
+): RepairsBreakdown {
+  let totalHours = 0;
+  let laborOnlyTotal = 0;
+  let materialsTotal = 0;
+  let totalCost = 0;
+  let hasManualOverride = false;
+  const rate = Math.max(0, Number(repairRate) || 0);
+
+  (repairs || []).forEach((rep) => {
+    const hours = Math.max(0, parseFloat(String(rep.h)) || 0);
+    const mats = Math.max(0, parseFloat(String(rep.m)) || 0);
+    totalHours += hours;
+    laborOnlyTotal += hours * rate;
+    materialsTotal += mats;
+    if (rep.manualCost && rep.cost !== undefined && rep.cost !== null) {
+      hasManualOverride = true;
+    }
+    totalCost += computeRepairLineTotal(rep, rate);
+  });
+
+  return {
+    totalHours: Math.round(totalHours * 100) / 100,
+    laborOnlyTotal: Math.round(laborOnlyTotal),
+    materialsTotal: Math.round(materialsTotal),
+    totalCost: Math.round(totalCost),
+    hasManualOverride,
+  };
+}
+
+export function formatRepairHours(hours: number): string {
+  const clean = Math.round((Number(hours) || 0) * 100) / 100;
+  return String(clean);
+}
+
 export interface SnapshotTotals {
   laborSubtotal: number;
   repairLaborTotal: number;
+  repairHoursTotal: number;
+  repairMaterialsTotal: number;
   discountAmount: number;
   matCost: number;
   sundriesCost: number;
@@ -1076,11 +1143,8 @@ export function computeSnapshotTotals(
   const { exactTotal: exactPaintGals, roundedTotal: computedPaintGals } =
     computeProjectPaintGallons(snap.rooms || [], spreadRate);
 
-  let repHrs = 0;
-  (snap.repairs || []).forEach((rep) => {
-    repHrs += parseFloat(String(rep.h)) || 0;
-  });
-  const repairLaborTotal = Math.round(repHrs * repairRate);
+  const repairsBreakdown = computeRepairsBreakdown(snap.repairs, repairRate);
+  const repairLaborTotal = repairsBreakdown.totalCost;
 
   const dVal = parseFloat(String(snap.disc)) || 0;
   const discountAmount =
@@ -1118,6 +1182,8 @@ export function computeSnapshotTotals(
   return {
     laborSubtotal,
     repairLaborTotal,
+    repairHoursTotal: repairsBreakdown.totalHours,
+    repairMaterialsTotal: repairsBreakdown.materialsTotal,
     discountAmount,
     matCost,
     sundriesCost,

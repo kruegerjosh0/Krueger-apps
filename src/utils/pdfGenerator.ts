@@ -5,6 +5,9 @@ import {
   cleanOptionalSpec,
   computeRoomExactGallons,
   computeProjectPaintGallons,
+  computeRepairLineTotal,
+  computeRepairsBreakdown,
+  formatRepairHours,
   formatExactGallons,
   resolveEffectivePaintPricePerGal,
   applySnapshotToJobForPdf,
@@ -316,11 +319,10 @@ export async function generateEstimateOrBillPdf(
     spreadRate
   );
 
-  let repHrs = 0;
-  (job.repairs || []).forEach((rep) => {
-    repHrs += parseFloat(String(rep.h)) || 0;
-  });
-  const repairLaborTotal = Math.round(repHrs * repairRate);
+  const repairsBreakdown = computeRepairsBreakdown(job.repairs, repairRate);
+  const repHrs = repairsBreakdown.totalHours;
+  const repMaterialsTotal = repairsBreakdown.materialsTotal;
+  const repairLaborTotal = repairsBreakdown.totalCost;
 
   const dVal = parseFloat(String(job.disc)) || 0;
   const dType = job.discType || 'PCT';
@@ -605,33 +607,53 @@ export async function generateEstimateOrBillPdf(
     y += scopeLines.length * 14 + 10;
   }
 
-  // 6. SECTION: REPAIRS (if present)
+  // 6. SECTION: REPAIRS & HOURLY LABOR (distinct section separate from Painting Scope; omitted cleanly when 0 repairs)
   if (job.repairs && job.repairs.length > 0) {
-    drawSectionHeader('REPAIRS');
+    drawSectionHeader(`REPAIRS & HOURLY LABOR  (@ $${repairRate}/hr)`);
     job.repairs.forEach((rep) => {
-      const h = parseFloat(String(rep.h)) || 0;
-      const repCost = Math.round(h * repairRate);
-      const repTitle = `${rep.d || 'Surface repair'} (${h} hrs)`;
+      const h = Math.max(0, parseFloat(String(rep.h)) || 0);
+      const mats = Math.max(0, Math.round(parseFloat(String(rep.m)) || 0));
+      const repCost = computeRepairLineTotal(rep, repairRate);
+      const hrsText = `${formatRepairHours(h)} ${h === 1 ? 'hr' : 'hrs'}`;
+      const detailParts: string[] = [`${hrsText} @ $${repairRate}/hr`];
+      if (mats > 0) detailParts.push(`+$${mats} materials`);
+      if (rep.manualCost) detailParts.push('Custom total');
+      const repDesc = (rep.d || 'Surface repair').trim();
+      const repMeta = detailParts.join('  •  ');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      const repLines = doc.splitTextToSize(repDesc, itemTextWidth);
 
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(10);
-      const repLines = doc.splitTextToSize(repTitle, itemTextWidth);
+      doc.setFontSize(8.5);
+      const metaLines = doc.splitTextToSize(repMeta, itemTextWidth - 10);
 
-      const neededHeight = repLines.length * 14 + 8;
+      const neededHeight = repLines.length * 14 + metaLines.length * 12 + 12;
       checkPageBreak(neededHeight);
 
       const startY = y;
-      doc.setFont('helvetica', 'normal');
+      doc.setFont('helvetica', 'bold');
       doc.setFontSize(10);
       doc.setTextColor(0, 0, 0);
       repLines.forEach((lText: string, lIdx: number) => {
         doc.text(lText, margin, startY + lIdx * 14);
       });
 
+      const metaStartY = startY + repLines.length * 14;
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.setTextColor(105, 105, 105);
+      metaLines.forEach((mText: string, mIdx: number) => {
+        doc.text(mText, margin + 10, metaStartY + mIdx * 12);
+      });
+
       doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      doc.setTextColor(0, 0, 0);
       doc.text(`$${repCost}`, rightMargin, startY, { align: 'right' });
 
-      const blockBottomY = startY + repLines.length * 14;
+      const blockBottomY = metaStartY + metaLines.length * 12;
       doc.setDrawColor(235, 235, 235);
       doc.setLineDashPattern([2, 2], 0);
       doc.line(margin, blockBottomY + 2, rightMargin, blockBottomY + 2);
@@ -639,7 +661,27 @@ export async function generateEstimateOrBillPdf(
 
       y = blockBottomY + 8;
     });
-    y += 4;
+
+    // Dedicated Repairs Section Subtotal row
+    checkPageBreak(26);
+    const repHrsLabel = `${formatRepairHours(repHrs)} ${repHrs === 1 ? 'hr' : 'hrs'}`;
+    const repairSubtotalLabel =
+      repMaterialsTotal > 0
+        ? `Repairs Subtotal (${repHrsLabel} @ $${repairRate}/hr + $${repMaterialsTotal} materials)`
+        : `Repairs Subtotal (${repHrsLabel} @ $${repairRate}/hr)`;
+
+    doc.setFillColor(248, 246, 240);
+    doc.rect(margin, y - 4, contentWidth, 20, 'F');
+    doc.setDrawColor(220, 210, 185);
+    doc.setLineWidth(0.75);
+    doc.rect(margin, y - 4, contentWidth, 20, 'S');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(35, 23, 9);
+    doc.text(repairSubtotalLabel, margin + 8, y + 9);
+    doc.text(`$${repairLaborTotal}`, rightMargin - 8, y + 9, { align: 'right' });
+    y += 26;
   }
 
   // 7. SECTION: ITEMIZATION
@@ -689,9 +731,14 @@ export async function generateEstimateOrBillPdf(
     drawItemizationRow(descStr, `-$${dAmt}`, true);
   }
 
-  // Repairs total
+  // Repairs total (distinct from Painting Scope & Coatings)
   if (job.repairs && job.repairs.length > 0) {
-    drawItemizationRow(`Repair Labor (${repHrs} hrs @ $${repairRate}/hr)`, `$${repairLaborTotal}`);
+    const repHrsLabel = `${formatRepairHours(repHrs)} ${repHrs === 1 ? 'hr' : 'hrs'}`;
+    const repairItemLabel =
+      repMaterialsTotal > 0
+        ? `Repairs & Hourly Labor (${repHrsLabel} @ $${repairRate}/hr + $${repMaterialsTotal} mats)`
+        : `Repairs & Hourly Labor (${repHrsLabel} @ $${repairRate}/hr)`;
+    drawItemizationRow(repairItemLabel, `$${repairLaborTotal}`);
   }
 
   // Coatings & Sundries (Always billed in rounded-up whole gallons)
@@ -743,7 +790,7 @@ export async function generateEstimateOrBillPdf(
   }
 
   // 8. PROJECT SUMMARY BANNER (Gold #f1c40f with dark border #3b2b1d)
-  checkPageBreak(50);
+  checkPageBreak(64);
   y += 6;
   const isBill = type === 'BILL';
   const labelTitle = isBill ? 'TOTAL BALANCE DUE:' : 'ESTIMATED TOTAL:';
@@ -766,7 +813,27 @@ export async function generateEstimateOrBillPdf(
 
   doc.setFontSize(13);
   doc.text(`${labelTitle} ${labelVal}`, rightMargin - 12, y + 18, { align: 'right' });
-  y += 38;
+  y += 32;
+
+  // 50% Day-One Deposit callout on Estimate PDFs (includes Rooms, Repairs, Materials & Tax)
+  if (!isBill && grossTotal > 0) {
+    const fiftyPercentDeposit = Math.round(grossTotal * 0.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(70, 55, 30);
+    doc.text(
+      `50% Day-One Deposit Due at Start: $${fiftyPercentDeposit}   •   Remaining Balance Upon Completion: $${Math.max(
+        0,
+        grossTotal - fiftyPercentDeposit
+      )}`,
+      rightMargin,
+      y + 4,
+      { align: 'right' }
+    );
+    y += 14;
+  } else {
+    y += 6;
+  }
 
   // 9. CLIENT AUTHORIZATION & SIGNATURE BLOCK
   checkPageBreak(120);

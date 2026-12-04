@@ -18,7 +18,10 @@ export interface RoomArea {
 
 export interface RepairItem {
   d: string; // Description
-  h: number; // Hours
+  h: number; // Hours (supports decimals like 0.5, 1.5, 2.0)
+  m?: number; // Optional Repair Materials ($)
+  cost?: number; // Optional manual line total override ($)
+  manualCost?: boolean; // True when user explicitly overrides line total
 }
 
 export interface PaymentEntry {

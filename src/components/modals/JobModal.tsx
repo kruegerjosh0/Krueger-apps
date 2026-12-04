@@ -22,6 +22,7 @@ import {
   ShoppingCart,
   Sun,
   Trash2,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -56,6 +57,9 @@ import {
   computeRoomSqft,
   computeRoomExactGallons,
   computeProjectPaintGallons,
+  computeRepairLineTotal,
+  computeRepairsBreakdown,
+  formatRepairHours,
   formatExactGallons,
   parseAddressParts,
   formatAddressParts,
@@ -344,12 +348,14 @@ export const JobModal: React.FC<JobModalProps> = ({
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
-  // All 3 secondary accordion drawers start COLLAPSED by default
+  // Secondary collapsible accordion drawers start COLLAPSED by default
   const [openDrawers, setOpenDrawers] = useState<{
+    repairsSection: boolean;
     prepShopping: boolean;
     pricingTerms: boolean;
     internalNotes: boolean;
   }>({
+    repairsSection: false,
     prepShopping: false,
     pricingTerms: false,
     internalNotes: false,
@@ -590,6 +596,7 @@ export const JobModal: React.FC<JobModalProps> = ({
     setWeatherAlert(null);
     setMoreMenuOpen(false);
     setOpenDrawers({
+      repairsSection: false,
       prepShopping: false,
       pricingTerms: false,
       internalNotes: false,
@@ -754,11 +761,11 @@ export const JobModal: React.FC<JobModalProps> = ({
   const hasAnyCustomRoomGallons = rooms.some((r) => Boolean(r.og && parseFloat(r.og) > 0));
   const autoCoatingsCost = Math.round(totalPaintGals * paintPricePerGal);
 
-  let repairHoursTotal = 0;
-  repairs.forEach((rep) => {
-    repairHoursTotal += parseFloat(String(rep.h)) || 0;
-  });
-  const repairLaborSubtotal = Math.round(repairHoursTotal * repairRate);
+  const savedDefaultRepairRate = constants.repairRate || 75;
+  const repairsBreakdown = computeRepairsBreakdown(repairs, repairRate);
+  const repairHoursTotal = repairsBreakdown.totalHours;
+  const repairMaterialsTotal = repairsBreakdown.materialsTotal;
+  const repairLaborSubtotal = repairsBreakdown.totalCost;
 
   const discountAmount =
     discType === 'PCT' ? Math.round(laborSubtotal * (disc / 100)) : Math.round(disc);
@@ -1033,31 +1040,65 @@ export const JobModal: React.FC<JobModalProps> = ({
 
   const handleAddRepair = () => {
     if (!repairRate || repairRate <= 0) {
-      setRepairRate(constants.repairRate || 75);
+      setRepairRate(savedDefaultRepairRate);
     }
-    setRepairs([...repairs, { d: '', h: 1 }]);
+    setRepairs((prev) => [...prev, { d: '', h: 1 }]);
+    setOpenDrawers((prev) => ({ ...prev, repairsSection: true }));
   };
 
   const handleAddPresetRepair = (preset: { desc: string; defaultHours: number }) => {
     if (!repairRate || repairRate <= 0) {
-      setRepairRate(constants.repairRate || 75);
+      setRepairRate(savedDefaultRepairRate);
     }
-    setRepairs([...repairs, { d: preset.desc, h: preset.defaultHours }]);
+    setRepairs((prev) => [...prev, { d: preset.desc, h: preset.defaultHours }]);
+    setOpenDrawers((prev) => ({ ...prev, repairsSection: true }));
     onToast(
       `✔ Added ${preset.desc} (${preset.defaultHours} hrs @ $${
-        repairRate || constants.repairRate || 75
+        repairRate || savedDefaultRepairRate
       }/hr)`
     );
   };
 
   const updateRepair = (index: number, field: keyof RepairItem, val: any) => {
-    const updated = [...repairs];
-    updated[index] = { ...updated[index], [field]: val };
-    setRepairs(updated);
+    setRepairs((prev) => {
+      const updated = [...prev];
+      updated[index] = { ...updated[index], [field]: val };
+      return updated;
+    });
+  };
+
+  const handleRepairLineTotalChange = (index: number, rawVal: string) => {
+    const trimmed = rawVal.trim();
+    setRepairs((prev) => {
+      const updated = [...prev];
+      if (!trimmed) {
+        const nextItem = { ...updated[index], manualCost: false };
+        delete nextItem.cost;
+        updated[index] = nextItem;
+        return updated;
+      }
+      const parsed = Math.max(0, Math.round(parseFloat(trimmed) || 0));
+      updated[index] = { ...updated[index], cost: parsed, manualCost: true };
+      return updated;
+    });
+  };
+
+  const handleResetRepairLineTotal = (index: number) => {
+    setRepairs((prev) => {
+      const updated = [...prev];
+      const nextItem = { ...updated[index], manualCost: false };
+      delete nextItem.cost;
+      updated[index] = nextItem;
+      return updated;
+    });
+  };
+
+  const handleResetRepairRate = () => {
+    setRepairRate(savedDefaultRepairRate);
   };
 
   const removeRepair = (index: number) => {
-    setRepairs(repairs.filter((_, i) => i !== index));
+    setRepairs((prev) => prev.filter((_, i) => i !== index));
   };
 
   const handleAddPayment = () => {
@@ -1396,10 +1437,16 @@ export const JobModal: React.FC<JobModalProps> = ({
     0
   );
   const hasJobPrepText = Boolean(prepScope.trim() || scope.trim());
+  const repairsSummaryBadge =
+    repairs.length > 0
+      ? `${formatRepairHours(repairHoursTotal)} ${
+          repairHoursTotal === 1 ? 'hr' : 'hrs'
+        } • $${repairLaborSubtotal.toLocaleString()}`
+      : `$${repairRate}/hr`;
+
   const prepSummaryBadge = (() => {
     const parts: string[] = [];
     if (totalRoomPrepCount > 0) parts.push(`${totalRoomPrepCount} room prep`);
-    if (repairs.length > 0) parts.push(`${repairs.length} repair${repairs.length === 1 ? '' : 's'}`);
     if (customerSuppliedPaint || customerSuppliedSupplies) parts.push('Cust. supplied');
     if (parts.length === 0 && hasJobPrepText) parts.push('Scope set');
     return parts.slice(0, 2).join(' • ') || undefined;
@@ -2647,13 +2694,297 @@ export const JobModal: React.FC<JobModalProps> = ({
             </button>
           </section>
 
-          {/* SECONDARY ACCORDION DRAWERS (All Collapsed by Default) */}
+          {/* DEDICATED REPAIRS & HOURLY LABOR + SECONDARY ACCORDION DRAWERS */}
           <div className="space-y-2.5" data-secondary-accordions="true">
+            {/* DEDICATED DRAWER: Repairs & Hourly Labor */}
+            <AccordionDrawer
+              id="repairs-labor"
+              title="Repairs & Hourly Labor"
+              subtitle={
+                repairs.length > 0
+                  ? `${formatRepairHours(repairHoursTotal)} ${
+                      repairHoursTotal === 1 ? 'hr' : 'hrs'
+                    } @ $${repairRate}/hr${
+                      repairMaterialsTotal > 0 ? ` + $${repairMaterialsTotal} mats` : ''
+                    }`
+                  : `Drywall patches, caulking, wood filler, scraping (@ $${repairRate}/hr)`
+              }
+              badge={repairsSummaryBadge}
+              icon={<Wrench className="w-4 h-4" />}
+              isOpen={openDrawers.repairsSection}
+              onToggle={() => toggleDrawer('repairsSection')}
+            >
+              {/* Repair Hourly Rate ($/hr) Setting */}
+              <div className="bg-[var(--bg)] border border-[var(--border)] rounded-xl p-3 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <label
+                      htmlFor="repair-hourly-rate"
+                      className="text-[10px] uppercase font-extrabold text-[var(--accent)] tracking-wider"
+                    >
+                      Repair Hourly Rate ($/hr)
+                    </label>
+                    <AutoCustomTag
+                      isCustom={repairRate !== savedDefaultRepairRate}
+                      onReset={handleResetRepairRate}
+                      resetTitle={`Reset to saved default ($${savedDefaultRepairRate}/hr)`}
+                    />
+                  </div>
+                  <p className="text-[10.5px] text-[var(--text-muted)] mt-0.5">
+                    Applied to all auto-calculated repair line items
+                  </p>
+                </div>
+                <div className="relative w-28 shrink-0">
+                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-black text-[var(--text-muted)] pointer-events-none">
+                    $
+                  </span>
+                  <input
+                    id="repair-hourly-rate"
+                    data-repair-hourly-rate="true"
+                    type="number"
+                    min="0"
+                    step="1"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    value={repairRate || ''}
+                    onChange={(e) => setRepairRate(Math.max(0, parseFloat(e.target.value) || 0))}
+                    placeholder={String(savedDefaultRepairRate)}
+                    className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg pl-6 pr-8 py-1.5 text-sm font-black outline-none tabular-nums"
+                  />
+                  <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-[var(--text-muted)] pointer-events-none">
+                    /hr
+                  </span>
+                </div>
+              </div>
+
+              {/* Quick-Add Repair Presets (Filtered by Interior / Exterior) */}
+              <div className="space-y-1.5">
+                <span className="text-[9.5px] uppercase font-extrabold text-[var(--text-muted)] tracking-wider block">
+                  Quick-Add {jobType === 'EXTERIOR' ? 'Exterior' : 'Interior'} Repairs
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {filteredRepairPresets.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => handleAddPresetRepair(preset)}
+                      className="min-h-[32px] text-[10.5px] px-2.5 py-1 rounded-lg border bg-[var(--bg)] text-[var(--text)] border-[var(--border)] hover:border-[var(--accent)] font-semibold cursor-pointer active:scale-95 transition-all"
+                    >
+                      + {preset.label} ({preset.defaultHours}h)
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Individual Repair Line Items */}
+              {repairs.length === 0 ? (
+                <div
+                  data-empty-repairs="true"
+                  className="bg-[var(--bg)] border border-dashed border-[var(--border)] rounded-xl p-4 text-center space-y-1"
+                >
+                  <p className="text-xs font-bold text-[var(--text)]">No repairs added yet</p>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Tap a quick-add repair above or press <strong className="text-[var(--accent)]">+ Add Repair</strong> below.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {repairs.map((rep, idx) => {
+                    const repHours = Math.max(0, parseFloat(String(rep.h)) || 0);
+                    const repMats = Math.max(0, parseFloat(String(rep.m)) || 0);
+                    const lineTotal = computeRepairLineTotal(rep, repairRate);
+                    const isCustomLineTotal = Boolean(rep.manualCost);
+                    return (
+                      <div
+                        key={idx}
+                        data-repair-item={idx}
+                        className="bg-[var(--bg)] p-3 rounded-xl border border-[var(--border)] space-y-2.5"
+                      >
+                        {/* Top Row: Description + Remove */}
+                        <div className="flex items-start gap-2">
+                          <div className="flex-1 min-w-0">
+                            <label
+                              htmlFor={`repair-desc-${idx}`}
+                              className="text-[9px] uppercase font-bold text-[var(--text-muted)] block mb-1"
+                            >
+                              Repair Description / Scope
+                            </label>
+                            <input
+                              id={`repair-desc-${idx}`}
+                              type="text"
+                              autoComplete="off"
+                              value={rep.d}
+                              onChange={(e) => updateRepair(idx, 'd', e.target.value)}
+                              placeholder="e.g. Drywall patch, caulking, wood filler, scraping"
+                              className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-xs font-semibold outline-none"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => removeRepair(idx)}
+                            aria-label="Remove repair"
+                            className="mt-5 min-w-[34px] min-h-[34px] flex items-center justify-center text-red-400 hover:bg-red-500/15 rounded-lg cursor-pointer shrink-0 transition-colors"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        {/* Bottom Row: Hours, Repair Materials ($), Line Total ($) */}
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                          <div className="min-w-0">
+                            <label
+                              htmlFor={`repair-hours-${idx}`}
+                              className="text-[9px] uppercase font-bold text-[var(--text-muted)] block mb-1"
+                            >
+                              Est. Hours
+                            </label>
+                            <input
+                              id={`repair-hours-${idx}`}
+                              type="number"
+                              min="0"
+                              step="0.25"
+                              inputMode="decimal"
+                              autoComplete="off"
+                              value={rep.h === 0 ? '' : rep.h}
+                              onChange={(e) =>
+                                updateRepair(
+                                  idx,
+                                  'h',
+                                  Math.max(0, parseFloat(e.target.value) || 0)
+                                )
+                              }
+                              placeholder="1.5"
+                              className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-xs font-bold outline-none tabular-nums"
+                            />
+                          </div>
+
+                          <div className="min-w-0">
+                            <label
+                              htmlFor={`repair-mats-${idx}`}
+                              className="text-[9px] uppercase font-bold text-[var(--text-muted)] block mb-1"
+                            >
+                              Materials ($)
+                            </label>
+                            <div className="relative">
+                              <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[11px] font-bold text-[var(--text-muted)] pointer-events-none">
+                                $
+                              </span>
+                              <input
+                                id={`repair-mats-${idx}`}
+                                type="number"
+                                min="0"
+                                step="1"
+                                inputMode="decimal"
+                                autoComplete="off"
+                                value={rep.m ? rep.m : ''}
+                                onChange={(e) => {
+                                  const raw = e.target.value.trim();
+                                  updateRepair(
+                                    idx,
+                                    'm',
+                                    raw === '' ? 0 : Math.max(0, parseFloat(raw) || 0)
+                                  );
+                                }}
+                                placeholder="0"
+                                className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg pl-5 pr-2 py-1.5 text-xs font-bold outline-none tabular-nums"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="col-span-2 sm:col-span-1 min-w-0">
+                            <div className="flex items-center justify-between gap-1 mb-1">
+                              <label
+                                htmlFor={`repair-total-${idx}`}
+                                className="text-[9px] uppercase font-bold text-[var(--text-muted)] whitespace-nowrap"
+                              >
+                                Line Total ($)
+                              </label>
+                              <AutoCustomTag
+                                isCustom={isCustomLineTotal}
+                                onReset={() => handleResetRepairLineTotal(idx)}
+                                resetTitle="Reset line total to Hours × Rate + Materials"
+                              />
+                            </div>
+                            <div className="relative">
+                              <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[11px] font-black text-[var(--accent)] pointer-events-none">
+                                $
+                              </span>
+                              <input
+                                id={`repair-total-${idx}`}
+                                type="number"
+                                min="0"
+                                step="1"
+                                inputMode="decimal"
+                                autoComplete="off"
+                                value={lineTotal || ''}
+                                onChange={(e) => handleRepairLineTotalChange(idx, e.target.value)}
+                                placeholder="0"
+                                className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--accent)] rounded-lg pl-5 pr-2 py-1.5 text-xs font-black outline-none tabular-nums"
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--text-muted)] pt-0.5 border-t border-[var(--border)]/50">
+                          <span className="tabular-nums">
+                            {isCustomLineTotal
+                              ? `Manual override (auto: ${formatRepairHours(repHours)}h × $${repairRate}/hr${
+                                  repMats > 0 ? ` + $${Math.round(repMats)} mats` : ''
+                                })`
+                              : `${formatRepairHours(repHours)}h × $${repairRate}/hr${
+                                  repMats > 0 ? ` + $${Math.round(repMats)} mats` : ''
+                                } = $${lineTotal}`}
+                          </span>
+                          <span className="font-bold text-[var(--text)] tabular-nums shrink-0">
+                            ${lineTotal.toLocaleString()}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* + Add Repair Button */}
+              <button
+                type="button"
+                data-add-repair-btn="true"
+                onClick={handleAddRepair}
+                className="w-full min-h-[42px] py-2 bg-[var(--bg)] hover:bg-[var(--border)]/40 border border-dashed border-[var(--border)] hover:border-[var(--accent)] rounded-xl text-xs font-extrabold text-[var(--accent)] cursor-pointer flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add Repair</span>
+              </button>
+
+              {/* Repairs Section Subtotal */}
+              <div
+                data-repairs-subtotal="true"
+                className="bg-[var(--bg)] border border-[var(--accent)]/40 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <span className="text-[9.5px] uppercase font-extrabold text-[var(--accent)] tracking-wider block">
+                    Repairs Subtotal
+                  </span>
+                  <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                    {formatRepairHours(repairHoursTotal)}{' '}
+                    {repairHoursTotal === 1 ? 'hr' : 'hrs'} × ${repairRate}/hr
+                    {repairMaterialsTotal > 0 ? ` + $${repairMaterialsTotal} materials` : ''}
+                    {repairsBreakdown.hasManualOverride ? ' (incl. custom line)' : ''}
+                  </span>
+                </div>
+                <div className="text-right shrink-0">
+                  <span className="text-base font-black text-[var(--accent)] tabular-nums">
+                    ${repairLaborSubtotal.toLocaleString()}
+                  </span>
+                </div>
+              </div>
+            </AccordionDrawer>
+
             {/* DRAWER 1: Prep & Shopping List Checklist (Filtered by Interior / Exterior) */}
             <AccordionDrawer
               id="prep-shopping"
               title="Prep & Shopping List Checklist"
-              subtitle={`${jobType === 'EXTERIOR' ? 'Exterior' : 'Interior'} prep, room checklists, repairs & shopping list`}
+              subtitle={`${jobType === 'EXTERIOR' ? 'Exterior' : 'Interior'} prep, room checklists & shopping list`}
               badge={prepSummaryBadge}
               icon={<ClipboardCheck className="w-4 h-4" />}
               isOpen={openDrawers.prepShopping}
@@ -2842,76 +3173,6 @@ export const JobModal: React.FC<JobModalProps> = ({
                 />
               </div>
 
-              {/* Surface Repairs & Carpentry */}
-              <div className="space-y-2.5 pt-2 border-t border-[var(--border)]/70">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] uppercase font-extrabold text-[var(--text-muted)] tracking-wider">
-                    Surface Repairs &amp; Carpentry (@ ${repairRate}/hr)
-                  </span>
-                  {repairLaborSubtotal > 0 && (
-                    <span className="text-[10.5px] font-extrabold text-[var(--accent)] tabular-nums">
-                      ${repairLaborSubtotal}
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  {filteredRepairPresets.map((preset) => (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      onClick={() => handleAddPresetRepair(preset)}
-                      className="min-h-[32px] text-[10.5px] px-2.5 py-1 rounded-lg border bg-[var(--bg)] text-[var(--text)] border-[var(--border)] hover:border-[var(--accent)] font-semibold cursor-pointer active:scale-95 transition-all"
-                    >
-                      + {preset.label} ({preset.defaultHours}h)
-                    </button>
-                  ))}
-                </div>
-
-                {repairs.map((rep, idx) => (
-                  <div
-                    key={idx}
-                    className="flex gap-2 items-center bg-[var(--bg)] p-2 rounded-xl border border-[var(--border)]"
-                  >
-                    <input
-                      type="text"
-                      autoComplete="off"
-                      value={rep.d}
-                      onChange={(e) => updateRepair(idx, 'd', e.target.value)}
-                      placeholder="Repair description (e.g. rotted sill replacement)"
-                      className="flex-1 min-w-0 min-h-[36px] bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-xs outline-none"
-                    />
-                    <input
-                      type="number"
-                      step="0.5"
-                      inputMode="decimal"
-                      autoComplete="off"
-                      value={rep.h || ''}
-                      onChange={(e) => updateRepair(idx, 'h', parseFloat(e.target.value) || 0)}
-                      placeholder="Hrs"
-                      className="w-16 min-h-[36px] bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] rounded-lg px-2 py-1.5 text-xs outline-none text-center font-bold tabular-nums"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => removeRepair(idx)}
-                      aria-label="Remove repair"
-                      className="text-red-400 hover:bg-red-500/10 p-1.5 rounded-lg cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-
-                <button
-                  type="button"
-                  onClick={handleAddRepair}
-                  className="w-full min-h-[40px] py-2 bg-[var(--bg)] hover:bg-[var(--border)]/40 border border-dashed border-[var(--border)] rounded-xl text-xs font-bold text-[var(--accent)] cursor-pointer flex items-center justify-center gap-1.5"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add Custom Repair / Carpentry Item</span>
-                </button>
-              </div>
-
               {/* Shopping List Flags & Action */}
               <div className="bg-[var(--bg)] border border-[var(--border)] rounded-xl p-3 space-y-2.5">
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
@@ -2967,7 +3228,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                 <span className="text-[10px] font-extrabold text-[var(--accent)] uppercase tracking-wider block">
                   Rates &amp; Sundries
                 </span>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
                     <label className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-1">
                       Sundries &amp; Supplies ($)
@@ -2994,19 +3255,6 @@ export const JobModal: React.FC<JobModalProps> = ({
                       autoComplete="off"
                       value={paintRate}
                       onChange={(e) => handlePaintRateChange(e.target.value)}
-                      className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-xs outline-none font-bold tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-1">
-                      Repair Rate ($/hr)
-                    </label>
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      autoComplete="off"
-                      value={repairRate}
-                      onChange={(e) => setRepairRate(parseFloat(e.target.value) || 0)}
                       className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-xs outline-none font-bold tabular-nums"
                     />
                   </div>

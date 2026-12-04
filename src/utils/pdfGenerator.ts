@@ -6,8 +6,7 @@ import {
   computeRoomExactGallons,
   computeProjectPaintGallons,
   formatExactGallons,
-  INTERIOR_DEFAULT_GAL_RATE,
-  EXTERIOR_DEFAULT_GAL_RATE,
+  resolveEffectivePaintPricePerGal,
   applySnapshotToJobForPdf,
   getLocalTodayIso,
   getCustomerPipelineStage,
@@ -329,14 +328,7 @@ export async function generateEstimateOrBillPdf(
   const dAmt = dType === 'PCT' ? Math.round(laborOnly * (dVal / 100)) : Math.round(dVal);
   const finalLabor = laborOnly - dAmt;
 
-  const jobType = job.jobType === 'EXTERIOR' ? 'EXTERIOR' : 'INTERIOR';
-  const perGalPrice = Math.round(
-    job.paintPricePerGal && Number(job.paintPricePerGal) > 0
-      ? Number(job.paintPricePerGal)
-      : jobType === 'EXTERIOR'
-      ? EXTERIOR_DEFAULT_GAL_RATE
-      : constants.paintCostPerGal || INTERIOR_DEFAULT_GAL_RATE
-  );
+  const perGalPrice = resolveEffectivePaintPricePerGal(job);
   let matCost = 0;
   if (!job.matsIncluded) {
     if (job.manualCoatingsOverride && job.matVal !== undefined) {
@@ -504,8 +496,9 @@ export async function generateEstimateOrBillPdf(
         const paintParts: string[] = [];
         if (currentRoomGals > 0) {
           const galText = formatExactGallons(currentRoomGals);
+          const coatSuffix = r.coats === 1 ? ' (1 Coat)' : '';
           paintParts.push(
-            `Paint est.: ${galText} ${galText === '1' ? 'Gal' : 'Gals'}`
+            `Paint est.: ${galText} ${galText === '1' ? 'Gal' : 'Gals'}${coatSuffix}`
           );
         }
         if (safeProd) paintParts.push(safeProd);

@@ -7,11 +7,33 @@ import {
   SystemConstants,
 } from '../types';
 
-export const INTERIOR_DEFAULT_GAL_RATE = 65;
+export const DEFAULT_PAINT_PRICE_PER_GAL = 75;
+export const INTERIOR_DEFAULT_GAL_RATE = 75;
 export const EXTERIOR_DEFAULT_GAL_RATE = 75;
 
-export function getDefaultPaintPricePerGal(jobType: JobSurfaceType = 'INTERIOR'): number {
-  return jobType === 'EXTERIOR' ? EXTERIOR_DEFAULT_GAL_RATE : INTERIOR_DEFAULT_GAL_RATE;
+export function getDefaultPaintPricePerGal(_jobType: JobSurfaceType = 'INTERIOR'): number {
+  return DEFAULT_PAINT_PRICE_PER_GAL;
+}
+
+/**
+ * Resolves the effective $/gal paint rate for a project or snapshot.
+ * Preserves an explicitly overridden custom manual rate, while ensuring ANY estimate
+ * in AUTO mode uses the standard $75/gal default.
+ */
+export function resolveEffectivePaintPricePerGal(
+  snap: Pick<ProjectDocumentSnapshot, 'jobType' | 'paintPricePerGal' | 'manualPaintPrice'>
+): number {
+  const defaultRate = getDefaultPaintPricePerGal(
+    snap.jobType === 'EXTERIOR' ? 'EXTERIOR' : 'INTERIOR'
+  );
+  if (
+    snap.manualPaintPrice &&
+    snap.paintPricePerGal !== undefined &&
+    Number(snap.paintPricePerGal) > 0
+  ) {
+    return Math.round(Number(snap.paintPricePerGal));
+  }
+  return defaultRate;
 }
 
 export const ROOM_QUICK_PRESETS: readonly { label: string; title: string }[] = [
@@ -20,6 +42,13 @@ export const ROOM_QUICK_PRESETS: readonly { label: string; title: string }[] = [
   { label: '+ Kitchen/Living', title: 'Kitchen / Living Room' },
   { label: '+ Trim & Doors', title: 'Trim & Doors' },
   { label: '+ Exterior Siding', title: 'Exterior Siding' },
+] as const;
+
+export const ROOM_SQFT_PRESETS: readonly { label: string; sqft: number }[] = [
+  { label: 'Small (100 sf)', sqft: 100 },
+  { label: 'Medium (250 sf)', sqft: 250 },
+  { label: 'Large (450 sf)', sqft: 450 },
+  { label: 'Ceiling (150 sf)', sqft: 150 },
 ] as const;
 
 export const PAINT_PRODUCT_OPTIONS = [
@@ -100,7 +129,13 @@ export function cleanOptionalSpec(val?: string | null): string {
   return trimmed;
 }
 
-export function computeRoomSqft(room: Pick<RoomArea, 'n' | 'len' | 'wid' | 'hgt'>): number {
+export function computeRoomSqft(
+  room: Pick<RoomArea, 'n' | 'sqft' | 'len' | 'wid' | 'hgt'>
+): number {
+  if (room.sqft !== undefined && Number(room.sqft) > 0) {
+    return Math.round(Number(room.sqft));
+  }
+
   const len = Number(room.len) || 0;
   const wid = Number(room.wid) || 0;
   const hgt = Number(room.hgt) || 0;
@@ -132,8 +167,8 @@ export function computeRoomSqft(room: Pick<RoomArea, 'n' | 'len' | 'wid' | 'hgt'
 }
 
 /**
- * Calculates exact fractional gallons for a single room/surface (2 coats by default).
- * Uses manual `room.og` override when > 0, otherwise exact `(sqft * 2) / spreadRate`.
+ * Calculates exact fractional gallons for a single room/surface.
+ * Uses manual `room.og` override when > 0, otherwise exact `(sqft * coats) / spreadRate` (defaults to 2 coats, 350 sf/gal).
  */
 export function computeRoomExactGallons(room: RoomArea, spreadRate = 350): number {
   const override = room.og !== undefined && room.og !== '' ? parseFloat(String(room.og)) : 0;
@@ -141,8 +176,9 @@ export function computeRoomExactGallons(room: RoomArea, spreadRate = 350): numbe
     return override;
   }
   const sqft = computeRoomSqft(room);
+  const coats = room.coats === 1 ? 1 : 2;
   if (sqft > 0) {
-    return (sqft * 2) / (spreadRate || 350);
+    return (sqft * coats) / (spreadRate || 350);
   }
   return 0;
 }
@@ -840,6 +876,8 @@ export function createBlankRoomArea(): RoomArea {
   return {
     n: '',
     r: 0,
+    sqft: undefined,
+    coats: 2,
     len: undefined,
     wid: undefined,
     hgt: undefined,
@@ -856,6 +894,7 @@ export function createBlankRoomArea(): RoomArea {
 export function deepCloneRoomArea(r: RoomArea): RoomArea {
   return {
     ...r,
+    coats: r.coats === 1 ? 1 : 2,
     prod: cleanOptionalSpec(r.prod),
     sheen: cleanOptionalSpec(r.sheen),
     color: cleanOptionalSpec(r.color),
@@ -867,7 +906,11 @@ export function deepCloneDocumentSnapshot(
   snap: ProjectDocumentSnapshot
 ): ProjectDocumentSnapshot {
   const jobType: JobSurfaceType = snap.jobType === 'EXTERIOR' ? 'EXTERIOR' : 'INTERIOR';
-  const defaultGalRate = getDefaultPaintPricePerGal(jobType);
+  const effectiveGalRate = resolveEffectivePaintPricePerGal({
+    jobType,
+    paintPricePerGal: snap.paintPricePerGal,
+    manualPaintPrice: snap.manualPaintPrice,
+  });
   return {
     jobType,
     showLaborTotal: snap.showLaborTotal ?? true,
@@ -877,10 +920,7 @@ export function deepCloneDocumentSnapshot(
     customerSuppliedSupplies: Boolean(snap.customerSuppliedSupplies),
     internalNotes: snap.internalNotes || '',
     paintRate: snap.paintRate || '1.00',
-    paintPricePerGal:
-      snap.paintPricePerGal !== undefined && Number(snap.paintPricePerGal) > 0
-        ? Number(snap.paintPricePerGal)
-        : defaultGalRate,
+    paintPricePerGal: effectiveGalRate,
     manualPaintPrice: Boolean(snap.manualPaintPrice),
     manualCoatingsOverride: Boolean(snap.manualCoatingsOverride),
     repairRate: Number(snap.repairRate) || 75,
@@ -955,10 +995,11 @@ export function getEstimateSnapshot(job: JobProject): ProjectDocumentSnapshot {
     customerSuppliedSupplies: Boolean(job.customerSuppliedSupplies),
     internalNotes: job.internalNotes || '',
     paintRate: job.paintRate || '1.00',
-    paintPricePerGal:
-      job.paintPricePerGal !== undefined && Number(job.paintPricePerGal) > 0
-        ? Number(job.paintPricePerGal)
-        : getDefaultPaintPricePerGal(jobType),
+    paintPricePerGal: resolveEffectivePaintPricePerGal({
+      jobType,
+      paintPricePerGal: job.paintPricePerGal,
+      manualPaintPrice: job.manualPaintPrice,
+    }),
     manualPaintPrice: Boolean(job.manualPaintPrice),
     manualCoatingsOverride: Boolean(job.manualCoatingsOverride),
     repairRate: Number(job.repairRate) || 75,
@@ -1023,14 +1064,7 @@ export function computeSnapshotTotals(
   constants?: Partial<SystemConstants>
 ): SnapshotTotals {
   const spreadRate = constants?.spreadRate || 350;
-  const jobType: JobSurfaceType = snap.jobType === 'EXTERIOR' ? 'EXTERIOR' : 'INTERIOR';
-  const perGalPrice = Math.round(
-    snap.paintPricePerGal && Number(snap.paintPricePerGal) > 0
-      ? Number(snap.paintPricePerGal)
-      : jobType === 'EXTERIOR'
-      ? EXTERIOR_DEFAULT_GAL_RATE
-      : constants?.paintCostPerGal || INTERIOR_DEFAULT_GAL_RATE
-  );
+  const perGalPrice = resolveEffectivePaintPricePerGal(snap);
   const repairRate = Math.round(snap.repairRate || constants?.repairRate || 75);
 
   let laborSubtotal = 0;

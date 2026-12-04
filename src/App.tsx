@@ -152,6 +152,7 @@ import {
   getLocalTodayIso,
   isJobCompletedOrPaid,
   normalizeLegacyJob,
+  resolveEffectivePaintPricePerGal,
   syncCustomerScheduledDates,
 } from './utils/projectHelpers';
 
@@ -1817,6 +1818,8 @@ export default function App() {
     const newRoom: RoomArea = {
       n: payload.roomName,
       r: Math.max(0, Math.round(payload.netSqft * 1.0)),
+      sqft: payload.netSqft > 0 ? Math.round(payload.netSqft) : undefined,
+      coats: 2,
       len: payload.length > 0 ? payload.length : undefined,
       hgt: payload.height > 0 ? payload.height : undefined,
       og: payload.gallons,
@@ -1895,11 +1898,7 @@ export default function App() {
       if (openJobIdx > -1) {
         const job = existingJobs[openJobIdx];
         const nextRooms = [...(job.rooms || []), newRoom];
-        const jobType = job.jobType === 'EXTERIOR' ? 'EXTERIOR' : 'INTERIOR';
-        const jobGalRate =
-          job.paintPricePerGal && Number(job.paintPricePerGal) > 0
-            ? Number(job.paintPricePerGal)
-            : getDefaultPaintPricePerGal(jobType);
+        const jobGalRate = resolveEffectivePaintPricePerGal(job);
         const nextRoundedGals = computeProjectPaintGallons(
           nextRooms,
           constants.spreadRate || 350
@@ -1916,10 +1915,7 @@ export default function App() {
                 estRooms,
                 constants.spreadRate || 350
               ).roundedTotal;
-              const estRate =
-                job.estimate.paintPricePerGal && Number(job.estimate.paintPricePerGal) > 0
-                  ? Number(job.estimate.paintPricePerGal)
-                  : jobGalRate;
+              const estRate = resolveEffectivePaintPricePerGal(job.estimate);
               return {
                 ...job.estimate,
                 rooms: estRooms,

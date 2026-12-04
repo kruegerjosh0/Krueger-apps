@@ -72,7 +72,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       spreadRate: Number(spreadRate) || 350,
       repairRate: Number(repairRate) || 75,
       irsRate: Number(irsRate) || 0.67,
-      paintCostPerGal: Number(paintCost) || 65,
+      paintCostPerGal: Number(paintCost) || 75,
     });
     onToast('✔ Settings Saved');
     onClose();

@@ -14,6 +14,7 @@ import {
   isJobScheduled,
   normalizePipelineStage,
   parseLocalDateMs,
+  resolveEffectivePaintPricePerGal,
 } from './projectHelpers';
 import { describeWmoCode } from './weatherService';
 
@@ -221,14 +222,7 @@ export function computeJobFinancials(
       : Math.round(dVal);
   const finalLabor = Math.max(0, laborOnly - dAmt);
 
-  const jobType = job.jobType === 'EXTERIOR' ? 'EXTERIOR' : 'INTERIOR';
-  const perGalPrice = Math.round(
-    job.paintPricePerGal && Number(job.paintPricePerGal) > 0
-      ? Number(job.paintPricePerGal)
-      : jobType === 'EXTERIOR'
-      ? 75
-      : constants.paintCostPerGal || 65
-  );
+  const perGalPrice = resolveEffectivePaintPricePerGal(job);
   let matCost = 0;
   if (!job.matsIncluded) {
     if (job.manualCoatingsOverride && job.matVal !== undefined) {

@@ -27,7 +27,7 @@ export const DEFAULT_SYSTEM_CONSTANTS: SystemConstants = {
   spreadRate: 350,
   repairRate: 75,
   irsRate: 0.67,
-  paintCostPerGal: 65,
+  paintCostPerGal: 75,
 };
 
 const DEMO_PURGE_FLAG_KEY = 'KMaster_DemoPurge_v1';

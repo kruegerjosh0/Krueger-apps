@@ -1,6 +1,8 @@
 export interface RoomArea {
   n: string; // Name (e.g. "Living Room 12x15")
   r: number; // Labor price ($)
+  sqft?: number; // Direct square footage input
+  coats?: 1 | 2; // Number of coats (defaults to 2)
   len?: number; // Length (ft)
   wid?: number; // Width (ft)
   hgt?: number; // Height (ft)

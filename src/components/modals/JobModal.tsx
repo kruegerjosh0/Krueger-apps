@@ -17,6 +17,7 @@ import {
   Plus,
   Receipt,
   RotateCcw,
+  Ruler,
   Save,
   ShoppingCart,
   Sun,
@@ -35,12 +36,15 @@ import {
   SystemConstants,
 } from '../../types';
 import {
+  DEFAULT_PAINT_PRICE_PER_GAL,
   INTERIOR_DEFAULT_GAL_RATE,
   EXTERIOR_DEFAULT_GAL_RATE,
   ROOM_QUICK_PRESETS,
+  ROOM_SQFT_PRESETS,
   PAINT_PRODUCT_OPTIONS,
   PAINT_SHEEN_OPTIONS,
   getDefaultPaintPricePerGal,
+  resolveEffectivePaintPricePerGal,
   getPrepCategoriesForJobType,
   getSurfaceRepairPresetsForJobType,
   normalizePipelineStage,
@@ -99,6 +103,8 @@ interface JobModalProps {
 const createBlankRoom = (initialTitle = ''): RoomArea => ({
   n: initialTitle,
   r: 0,
+  sqft: undefined,
+  coats: 2,
   len: undefined,
   wid: undefined,
   hgt: undefined,
@@ -113,6 +119,7 @@ const createBlankRoom = (initialTitle = ''): RoomArea => ({
 
 const sanitizeRoom = (r: RoomArea): RoomArea => ({
   ...r,
+  coats: r.coats === 1 ? 1 : 2,
   prod: cleanOptionalSpec(r.prod),
   sheen: cleanOptionalSpec(r.sheen),
   color: cleanOptionalSpec(r.color),
@@ -127,7 +134,7 @@ const shouldAutoCalcCoatingsForSnapshot = (
   if (snap.manualCoatingsOverride) return false;
   if (!snap.matVal || snap.matVal <= 0) return true;
   const { roundedTotal } = computeProjectPaintGallons(snap.rooms || [], spreadRate || 350);
-  const autoCost = Math.round(roundedTotal * (paintPricePerGal || INTERIOR_DEFAULT_GAL_RATE));
+  const autoCost = Math.round(roundedTotal * (paintPricePerGal || DEFAULT_PAINT_PRICE_PER_GAL));
   return Math.abs(Math.round(snap.matVal) - autoCost) <= 1;
 };
 
@@ -315,13 +322,12 @@ export const JobModal: React.FC<JobModalProps> = ({
     initialActiveSnap.jobType === 'EXTERIOR' || job?.jobType === 'EXTERIOR'
       ? 'EXTERIOR'
       : 'INTERIOR';
-  const initDefaultGalRate = getDefaultPaintPricePerGal(initJobType);
-  const initPaintPricePerGal =
-    initialActiveSnap.paintPricePerGal && Number(initialActiveSnap.paintPricePerGal) > 0
-      ? Number(initialActiveSnap.paintPricePerGal)
-      : initDefaultGalRate;
-  const initManualPaintPrice =
-    Boolean(initialActiveSnap.manualPaintPrice) || initPaintPricePerGal !== initDefaultGalRate;
+  const initManualPaintPrice = Boolean(initialActiveSnap.manualPaintPrice);
+  const initPaintPricePerGal = resolveEffectivePaintPricePerGal({
+    jobType: initJobType,
+    paintPricePerGal: initialActiveSnap.paintPricePerGal,
+    manualPaintPrice: initManualPaintPrice,
+  });
 
   const [activeDocMode, setActiveDocMode] = useState<ProjectDocMode>(initialDocMode);
   const [estimateDraft, setEstimateDraft] = useState<ProjectDocumentSnapshot>(initEstSnap);
@@ -396,6 +402,10 @@ export const JobModal: React.FC<JobModalProps> = ({
     Array.isArray(initialActiveSnap.rooms) ? initialActiveSnap.rooms.map(sanitizeRoom) : []
   );
   const [customProductMode, setCustomProductMode] = useState<Record<number, boolean>>({});
+  const [expandedRoomMeasure, setExpandedRoomMeasure] = useState<Record<number, boolean>>({});
+  const [roomMeasureSurface, setRoomMeasureSurface] = useState<Record<number, 'WALLS' | 'FLAT'>>(
+    {}
+  );
 
   const [repairs, setRepairs] = useState<RepairItem[]>(
     initialActiveSnap.repairs ? initialActiveSnap.repairs.map((rep) => ({ ...rep })) : []
@@ -492,14 +502,15 @@ export const JobModal: React.FC<JobModalProps> = ({
 
   const loadSnapshotIntoForm = (snap: ProjectDocumentSnapshot) => {
     const nextJobType: JobSurfaceType = snap.jobType === 'EXTERIOR' ? 'EXTERIOR' : 'INTERIOR';
-    const defaultRate = getDefaultPaintPricePerGal(nextJobType);
-    const nextGalPrice =
-      snap.paintPricePerGal && Number(snap.paintPricePerGal) > 0
-        ? Number(snap.paintPricePerGal)
-        : defaultRate;
+    const nextManualPaintPrice = Boolean(snap.manualPaintPrice);
+    const nextGalPrice = resolveEffectivePaintPricePerGal({
+      jobType: nextJobType,
+      paintPricePerGal: snap.paintPricePerGal,
+      manualPaintPrice: nextManualPaintPrice,
+    });
     setJobType(nextJobType);
     setPaintPricePerGal(nextGalPrice);
-    setManualPaintPrice(Boolean(snap.manualPaintPrice) || nextGalPrice !== defaultRate);
+    setManualPaintPrice(nextManualPaintPrice);
 
     setShowLaborTotal(snap.showLaborTotal ?? true);
     setShowOverallTotal(snap.showOverallTotal ?? false);
@@ -511,6 +522,8 @@ export const JobModal: React.FC<JobModalProps> = ({
     setScope(snap.scope || '');
     setRooms(Array.isArray(snap.rooms) ? snap.rooms.map(sanitizeRoom) : []);
     setCustomProductMode({});
+    setExpandedRoomMeasure({});
+    setRoomMeasureSurface({});
     setRepairs(snap.repairs ? snap.repairs.map((rep) => ({ ...rep })) : []);
     setPaintRate(snap.paintRate || '1.00');
     setRepairRate(snap.repairRate || constants.repairRate || 75);
@@ -602,17 +615,17 @@ export const JobModal: React.FC<JobModalProps> = ({
     setRtMiles(nextMiles);
   }, [clientStreet, clientCity, clientZip, manualMiles, customer.address, customer.lat, customer.lng]);
 
-  // Switch Interior / Exterior mode -> applies matching default gallon rate ($65 Interior / $75 Exterior) & filters prep checklist
+  // Switch Interior / Exterior mode -> filters prep checklist & keeps $75/gal AUTO rate unless manually customized
   const handleSwitchJobType = (nextType: JobSurfaceType) => {
     if (nextType === jobType) return;
-    const defaultRate = getDefaultPaintPricePerGal(nextType);
     setJobType(nextType);
-    setPaintPricePerGal(defaultRate);
-    setManualPaintPrice(false);
+    if (!manualPaintPrice) {
+      setPaintPricePerGal(getDefaultPaintPricePerGal(nextType));
+    }
     onToast(
       nextType === 'EXTERIOR'
-        ? `Exterior mode active — default rate $${EXTERIOR_DEFAULT_GAL_RATE}/gal & exterior prep loaded`
-        : `Interior mode active — default rate $${INTERIOR_DEFAULT_GAL_RATE}/gal & interior prep loaded`
+        ? `Exterior mode active — exterior prep loaded ($${manualPaintPrice ? paintPricePerGal : EXTERIOR_DEFAULT_GAL_RATE}/gal)`
+        : `Interior mode active — interior prep loaded ($${manualPaintPrice ? paintPricePerGal : INTERIOR_DEFAULT_GAL_RATE}/gal)`
     );
   };
 
@@ -801,6 +814,110 @@ export const JobModal: React.FC<JobModalProps> = ({
     );
   };
 
+  const getRoomMeasureSurfaceMode = (index: number, room: RoomArea): 'WALLS' | 'FLAT' => {
+    const explicit = roomMeasureSurface[index];
+    if (explicit) return explicit;
+    if (/ceiling|floor|deck|porch/i.test(room.n || '') && !(Number(room.hgt) > 0)) {
+      return 'FLAT';
+    }
+    return 'WALLS';
+  };
+
+  const applyRoomSqft = (index: number, rawSqft: string | number) => {
+    const rate = parseFloat(paintRate) || 1.0;
+    const isEmpty = rawSqft === '' || rawSqft === null || rawSqft === undefined;
+    const parsed = isEmpty ? 0 : Math.max(0, Math.round(parseFloat(String(rawSqft)) || 0));
+
+    setRooms((prev) =>
+      prev.map((room, idx) => {
+        if (idx !== index) return room;
+        const nextRoom: RoomArea = {
+          ...room,
+          sqft: parsed > 0 ? parsed : undefined,
+        };
+        if (parsed === 0) {
+          // Clear legacy L/W/H so clearing Sq Ft never fights back
+          nextRoom.len = undefined;
+          nextRoom.wid = undefined;
+          nextRoom.hgt = undefined;
+        }
+        if (!nextRoom.manualPrice) {
+          nextRoom.r = parsed > 0 ? Math.round(parsed * rate) : 0;
+        }
+        return nextRoom;
+      })
+    );
+  };
+
+  const handleRoomCoatsChange = (index: number, nextCoats: 1 | 2) => {
+    setRooms((prev) =>
+      prev.map((room, idx) => (idx === index ? { ...room, coats: nextCoats } : room))
+    );
+  };
+
+  const handleMeasureDimChange = (
+    index: number,
+    dimField: 'len' | 'wid' | 'hgt',
+    rawVal: string
+  ) => {
+    const rate = parseFloat(paintRate) || 1.0;
+    const parsed = rawVal === '' ? undefined : parseFloat(rawVal);
+    const cleanVal = parsed && parsed > 0 ? parsed : undefined;
+
+    setRooms((prev) =>
+      prev.map((room, idx) => {
+        if (idx !== index) return room;
+        const nextRoom: RoomArea = { ...room, [dimField]: cleanVal };
+        const surfaceMode = getRoomMeasureSurfaceMode(index, nextRoom);
+        const l = Number(nextRoom.len) || 0;
+        const w = Number(nextRoom.wid) || 0;
+        const h = Number(nextRoom.hgt) || 0;
+
+        let computedSqft = 0;
+        if (surfaceMode === 'FLAT') {
+          if (l > 0 && w > 0) computedSqft = Math.round(l * w);
+        } else if (l > 0 && w > 0 && h > 0) {
+          computedSqft = Math.round(2 * (l + w) * h);
+        }
+
+        if (computedSqft > 0) {
+          nextRoom.sqft = computedSqft;
+          if (!nextRoom.manualPrice) {
+            nextRoom.r = Math.round(computedSqft * rate);
+          }
+        }
+        return nextRoom;
+      })
+    );
+  };
+
+  const handleMeasureSurfaceChange = (index: number, nextSurface: 'WALLS' | 'FLAT') => {
+    setRoomMeasureSurface((prev) => ({ ...prev, [index]: nextSurface }));
+    const rate = parseFloat(paintRate) || 1.0;
+    setRooms((prev) =>
+      prev.map((room, idx) => {
+        if (idx !== index) return room;
+        const l = Number(room.len) || 0;
+        const w = Number(room.wid) || 0;
+        const h = Number(room.hgt) || 0;
+        let computedSqft = 0;
+        if (nextSurface === 'FLAT' && l > 0 && w > 0) {
+          computedSqft = Math.round(l * w);
+        } else if (nextSurface === 'WALLS' && l > 0 && w > 0 && h > 0) {
+          computedSqft = Math.round(2 * (l + w) * h);
+        }
+        if (computedSqft > 0) {
+          const nextRoom: RoomArea = { ...room, sqft: computedSqft };
+          if (!nextRoom.manualPrice) {
+            nextRoom.r = Math.round(computedSqft * rate);
+          }
+          return nextRoom;
+        }
+        return room;
+      })
+    );
+  };
+
   const updateRoom = (index: number, field: keyof RoomArea, val: any) => {
     const updated = [...rooms];
     const currentRoom = { ...updated[index], [field]: val };
@@ -816,24 +933,24 @@ export const JobModal: React.FC<JobModalProps> = ({
         const sqft = computeRoomSqft(currentRoom);
         currentRoom.r = sqft > 0 ? Math.round(sqft * rate) : 0;
       }
-    } else if (field === 'len' || field === 'wid' || field === 'hgt') {
-      const parsed = val === '' || val === undefined ? undefined : parseFloat(String(val));
-      currentRoom[field] = parsed && parsed > 0 ? parsed : undefined;
-      if (!currentRoom.manualPrice) {
-        const sqft = computeRoomSqft(currentRoom);
-        currentRoom.r = sqft > 0 ? Math.round(sqft * rate) : 0;
-      }
     } else if (field === 'n') {
       const str = String(val || '').toLowerCase();
       const dim3 = str.match(/(\d+(?:\.\d+)?)\s*[x*]\s*(\d+(?:\.\d+)?)\s*[x*]\s*(\d+(?:\.\d+)?)/);
       const dim2 = str.match(/(\d+(?:\.\d+)?)\s*[x*]\s*(\d+(?:\.\d+)?)/);
       if (dim3) {
-        currentRoom.len = parseFloat(dim3[1]);
-        currentRoom.wid = parseFloat(dim3[2]);
-        currentRoom.hgt = parseFloat(dim3[3]);
+        const l = parseFloat(dim3[1]);
+        const w = parseFloat(dim3[2]);
+        const h = parseFloat(dim3[3]);
+        currentRoom.len = l;
+        currentRoom.wid = w;
+        currentRoom.hgt = h;
+        currentRoom.sqft = Math.round(2 * (l + w) * h);
       } else if (dim2) {
-        currentRoom.len = parseFloat(dim2[1]);
-        currentRoom.wid = parseFloat(dim2[2]);
+        const l = parseFloat(dim2[1]);
+        const w = parseFloat(dim2[2]);
+        currentRoom.len = l;
+        currentRoom.wid = w;
+        currentRoom.sqft = Math.round(l * w);
       }
       if (!currentRoom.manualPrice) {
         const sqft = computeRoomSqft(currentRoom);
@@ -891,6 +1008,10 @@ export const JobModal: React.FC<JobModalProps> = ({
 
   const removeRoom = (index: number) => {
     setRooms(rooms.filter((_, i) => i !== index));
+    setExpandedRoomMeasure({});
+    setRoomMeasureSurface({});
+    setCustomProductMode({});
+    setExpandedRoomPrep({});
   };
 
   const handleAddRepair = () => {
@@ -1954,8 +2075,11 @@ export const JobModal: React.FC<JobModalProps> = ({
               <div className="space-y-2.5">
                 {rooms.map((room, idx) => {
                   const roomSqft = computeRoomSqft(room);
+                  const roomCoats: 1 | 2 = room.coats === 1 ? 1 : 2;
                   const roomExactGals = getRoomExactGals(room);
-                  const isCustomRoomGals = Boolean(room.og && parseFloat(room.og) > 0);
+                  const isCustomRoomGals = Boolean(room.og && room.og.trim() !== '');
+                  const isMeasureOpen = Boolean(expandedRoomMeasure[idx]);
+                  const measureSurface = getRoomMeasureSurfaceMode(idx, room);
                   const cleanProd = cleanOptionalSpec(room.prod);
                   const cleanSheen = cleanOptionalSpec(room.sheen);
                   const cleanColor = cleanOptionalSpec(room.color);
@@ -1968,6 +2092,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                       data-room-card={idx}
                       className="bg-[var(--bg)] border border-[var(--border)] rounded-xl p-3 space-y-2.5"
                     >
+                      {/* Room Card Header */}
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="text-[10.5px] font-extrabold text-[var(--accent)] uppercase tracking-wide">
@@ -1978,26 +2103,9 @@ export const JobModal: React.FC<JobModalProps> = ({
                               {roomSqft} sq ft
                             </span>
                           )}
-                          {roomExactGals > 0 && (
-                            <span
-                              data-room-exact-gal={idx}
-                              className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[var(--surface-subtle)] text-[var(--text-muted)] border border-[var(--border)] tabular-nums"
-                            >
-                              <span>{formatExactGallons(roomExactGals)} gal</span>
-                              {isCustomRoomGals && (
-                                <button
-                                  type="button"
-                                  onClick={() => resetRoomGallonsToAuto(idx)}
-                                  title="Reset room gallons to auto"
-                                  aria-label={`Reset Room ${idx + 1} gallons to auto`}
-                                  className="text-amber-300 hover:text-amber-200 cursor-pointer inline-flex items-center gap-0.5 font-extrabold"
-                                >
-                                  <span>Custom</span>
-                                  <RotateCcw className="w-2.5 h-2.5" />
-                                </button>
-                              )}
-                            </span>
-                          )}
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[var(--surface-subtle)] text-[var(--text-muted)] border border-[var(--border)]">
+                            {roomCoats === 1 ? '1 Coat' : '2 Coats'}
+                          </span>
                         </div>
 
                         <button
@@ -2011,25 +2119,107 @@ export const JobModal: React.FC<JobModalProps> = ({
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-1 min-[420px]:grid-cols-[1fr_144px] gap-2">
-                        <div>
-                          <label
-                            htmlFor={`room-name-${idx}`}
-                            className="text-[9px] uppercase font-bold text-[var(--text-muted)] block mb-1"
+                      {/* Room / Area Name */}
+                      <div>
+                        <label
+                          htmlFor={`room-name-${idx}`}
+                          className="text-[9px] uppercase font-bold text-[var(--text-muted)] block mb-1"
+                        >
+                          Room / Area Name
+                        </label>
+                        <input
+                          id={`room-name-${idx}`}
+                          type="text"
+                          autoComplete="off"
+                          value={room.n}
+                          onChange={(e) => updateRoom(idx, 'n', e.target.value)}
+                          placeholder="e.g. Master Bedroom, Hallway, Kitchen Ceiling"
+                          className="w-full min-h-[40px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-2 text-sm sm:text-xs outline-none"
+                        />
+                      </div>
+
+                      {/* Quick Room Size & Coats Presets Strip */}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {/* 1 Coat | 2 Coats Segmented Toggle */}
+                          <div
+                            data-room-coats-toggle={idx}
+                            className="inline-flex items-center p-0.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] shrink-0"
                           >
-                            Room / Area Name
-                          </label>
+                            {([1, 2] as const).map((coatCount) => (
+                              <button
+                                key={coatCount}
+                                type="button"
+                                data-room-coat-btn={`${idx}-${coatCount}`}
+                                aria-pressed={roomCoats === coatCount}
+                                onClick={() => handleRoomCoatsChange(idx, coatCount)}
+                                className={`min-h-[28px] px-2 py-1 rounded-md text-[10.5px] font-extrabold transition-all cursor-pointer ${
+                                  roomCoats === coatCount
+                                    ? 'bg-[var(--accent)] text-[#111111] shadow-xs'
+                                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                                }`}
+                              >
+                                {coatCount === 1 ? '1 Coat' : '2 Coats'}
+                              </button>
+                            ))}
+                          </div>
+
+                          {/* Quick Sq Ft Preset Pills */}
+                          <div
+                            data-room-sqft-presets={idx}
+                            className="flex items-center gap-1 flex-wrap"
+                          >
+                            {ROOM_SQFT_PRESETS.map((preset) => {
+                              const isActivePreset = roomSqft === preset.sqft;
+                              return (
+                                <button
+                                  key={preset.label}
+                                  type="button"
+                                  data-room-sqft-preset={`${idx}-${preset.sqft}`}
+                                  onClick={() => applyRoomSqft(idx, preset.sqft)}
+                                  className={`min-h-[30px] px-2 py-1 rounded-lg border text-[10.5px] font-bold transition-all cursor-pointer active:scale-95 ${
+                                    isActivePreset
+                                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-extrabold'
+                                      : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)] hover:border-[var(--accent)]/60'
+                                  }`}
+                                >
+                                  {preset.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Core Room Metrics Row: Sq Ft | Price ($) | Room Gallons (All in One Place) */}
+                      <div className="grid grid-cols-1 min-[350px]:grid-cols-2 sm:grid-cols-3 gap-2">
+                        {/* 1. Direct Sq Ft Input */}
+                        <div className="min-[350px]:col-span-2 sm:col-span-1">
+                          <div className="flex items-center justify-between gap-1 mb-1">
+                            <label
+                              htmlFor={`room-sqft-${idx}`}
+                              className="text-[9px] uppercase font-bold text-[var(--text-muted)]"
+                            >
+                              Sq Ft
+                            </label>
+                            <span className="text-[8.5px] font-semibold text-[var(--text-muted)]">
+                              Direct
+                            </span>
+                          </div>
                           <input
-                            id={`room-name-${idx}`}
-                            type="text"
+                            id={`room-sqft-${idx}`}
+                            type="number"
+                            inputMode="decimal"
+                            min="0"
                             autoComplete="off"
-                            value={room.n}
-                            onChange={(e) => updateRoom(idx, 'n', e.target.value)}
-                            placeholder="e.g. Master Bedroom 14x16"
-                            className="w-full min-h-[40px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-2 text-sm sm:text-xs outline-none"
+                            value={room.sqft !== undefined ? room.sqft : roomSqft > 0 ? roomSqft : ''}
+                            onChange={(e) => applyRoomSqft(idx, e.target.value)}
+                            placeholder="e.g. 250"
+                            className="w-full min-h-[40px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-2 text-sm sm:text-xs outline-none font-bold tabular-nums"
                           />
                         </div>
 
+                        {/* 2. Labor Price ($) with Auto / Custom + Reset */}
                         <div>
                           <div className="flex items-center justify-between gap-1 mb-1">
                             <label
@@ -2042,7 +2232,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                               testId={`room-price-${idx}`}
                               isCustom={Boolean(room.manualPrice)}
                               autoHint={roomSqft > 0 ? `$${paintRate}/sf` : undefined}
-                              resetTitle="Reset room labor price to auto-calculation"
+                              resetTitle="Reset to Auto"
                               onReset={() => resetRoomPriceToAuto(idx)}
                             />
                           </div>
@@ -2063,70 +2253,188 @@ export const JobModal: React.FC<JobModalProps> = ({
                             className="w-full min-h-[40px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-2 text-sm sm:text-xs outline-none font-bold tabular-nums"
                           />
                         </div>
+
+                        {/* 3. Room Gallons with Auto / Custom + Reset (Moved directly into Room Card) */}
+                        <div>
+                          <div className="flex items-center justify-between gap-1 mb-1">
+                            <label
+                              htmlFor={`room-gal-${idx}`}
+                              className="text-[9px] uppercase font-bold text-[var(--text-muted)]"
+                            >
+                              Room Gallons
+                            </label>
+                            <AutoCustomTag
+                              testId={`room-gal-${idx}`}
+                              isCustom={isCustomRoomGals}
+                              resetTitle="Reset to Auto"
+                              onReset={() => resetRoomGallonsToAuto(idx)}
+                            />
+                          </div>
+                          <input
+                            id={`room-gal-${idx}`}
+                            data-room-gal-input={idx}
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            inputMode="decimal"
+                            autoComplete="off"
+                            value={
+                              isCustomRoomGals
+                                ? room.og || ''
+                                : roomExactGals > 0
+                                ? formatExactGallons(roomExactGals)
+                                : ''
+                            }
+                            onChange={(e) => updateRoom(idx, 'og', e.target.value)}
+                            placeholder="Auto"
+                            className="w-full min-h-[40px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-2 text-sm sm:text-xs outline-none font-bold tabular-nums"
+                          />
+                        </div>
                       </div>
 
-                      {/* Structured Room Dimensions (Length x Width x Height) */}
-                      <div className="grid grid-cols-3 gap-2">
-                        <div>
-                          <label
-                            htmlFor={`room-len-${idx}`}
-                            className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-0.5"
-                          >
-                            Length (ft)
-                          </label>
-                          <input
-                            id={`room-len-${idx}`}
-                            type="number"
-                            inputMode="decimal"
-                            step="0.5"
-                            min="0"
-                            autoComplete="off"
-                            value={room.len ?? ''}
-                            onChange={(e) => updateRoom(idx, 'len', e.target.value)}
-                            placeholder="L"
-                            className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-sm sm:text-xs outline-none font-bold tabular-nums"
+                      {/* Collapsible "Measure by L × W" Helper */}
+                      <div className="bg-[var(--surface)]/70 border border-[var(--border)] rounded-xl overflow-hidden">
+                        <button
+                          type="button"
+                          data-room-measure-toggle={idx}
+                          aria-expanded={isMeasureOpen}
+                          onClick={() =>
+                            setExpandedRoomMeasure((prev) => ({ ...prev, [idx]: !prev[idx] }))
+                          }
+                          className="w-full min-h-[36px] px-2.5 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--border)]/30 transition-colors cursor-pointer"
+                        >
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[var(--text-muted)]">
+                            <Ruler className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                            <span>Measure by L × W</span>
+                            {room.len && room.wid && (
+                              <span className="text-[10px] font-semibold text-[var(--text)] tabular-nums">
+                                ({room.len}×{room.wid}
+                                {measureSurface === 'WALLS' && room.hgt ? `×${room.hgt}` : ''})
+                              </span>
+                            )}
+                          </span>
+                          <ChevronDown
+                            className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform ${
+                              isMeasureOpen ? 'rotate-180 text-[var(--accent)]' : ''
+                            }`}
                           />
-                        </div>
-                        <div>
-                          <label
-                            htmlFor={`room-wid-${idx}`}
-                            className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-0.5"
+                        </button>
+
+                        {isMeasureOpen && (
+                          <div
+                            data-room-measure-panel={idx}
+                            className="p-2.5 border-t border-[var(--border)] space-y-2 bg-[var(--bg)]/50"
                           >
-                            Width (ft)
-                          </label>
-                          <input
-                            id={`room-wid-${idx}`}
-                            type="number"
-                            inputMode="decimal"
-                            step="0.5"
-                            min="0"
-                            autoComplete="off"
-                            value={room.wid ?? ''}
-                            onChange={(e) => updateRoom(idx, 'wid', e.target.value)}
-                            placeholder="W"
-                            className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-sm sm:text-xs outline-none font-bold tabular-nums"
-                          />
-                        </div>
-                        <div>
-                          <label
-                            htmlFor={`room-hgt-${idx}`}
-                            className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-0.5"
-                          >
-                            Height (opt.)
-                          </label>
-                          <input
-                            id={`room-hgt-${idx}`}
-                            type="number"
-                            inputMode="decimal"
-                            step="0.5"
-                            min="0"
-                            autoComplete="off"
-                            value={room.hgt ?? ''}
-                            onChange={(e) => updateRoom(idx, 'hgt', e.target.value)}
-                            placeholder="H"
-                            className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-sm sm:text-xs outline-none font-bold tabular-nums"
-                          />
-                        </div>
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <div className="inline-flex p-0.5 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
+                                <button
+                                  type="button"
+                                  data-measure-surface={`${idx}-WALLS`}
+                                  aria-pressed={measureSurface === 'WALLS'}
+                                  onClick={() => handleMeasureSurfaceChange(idx, 'WALLS')}
+                                  className={`px-2 py-1 rounded-md text-[10px] font-extrabold cursor-pointer transition-all ${
+                                    measureSurface === 'WALLS'
+                                      ? 'bg-[var(--accent)] text-[#111111]'
+                                      : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                                  }`}
+                                >
+                                  Walls (Perim × H)
+                                </button>
+                                <button
+                                  type="button"
+                                  data-measure-surface={`${idx}-FLAT`}
+                                  aria-pressed={measureSurface === 'FLAT'}
+                                  onClick={() => handleMeasureSurfaceChange(idx, 'FLAT')}
+                                  className={`px-2 py-1 rounded-md text-[10px] font-extrabold cursor-pointer transition-all ${
+                                    measureSurface === 'FLAT'
+                                      ? 'bg-[var(--accent)] text-[#111111]'
+                                      : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                                  }`}
+                                >
+                                  Ceiling / Floor (L × W)
+                                </button>
+                              </div>
+                              <span className="text-[10px] text-[var(--text-muted)] font-semibold">
+                                Auto-fills Sq Ft above
+                              </span>
+                            </div>
+
+                            <div
+                              className={`grid ${
+                                measureSurface === 'WALLS' ? 'grid-cols-3' : 'grid-cols-2'
+                              } gap-2`}
+                            >
+                              <div>
+                                <label
+                                  htmlFor={`room-len-${idx}`}
+                                  className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-0.5"
+                                >
+                                  Length (ft)
+                                </label>
+                                <input
+                                  id={`room-len-${idx}`}
+                                  type="number"
+                                  inputMode="decimal"
+                                  step="0.5"
+                                  min="0"
+                                  autoComplete="off"
+                                  value={room.len ?? ''}
+                                  onChange={(e) =>
+                                    handleMeasureDimChange(idx, 'len', e.target.value)
+                                  }
+                                  placeholder="L"
+                                  className="w-full min-h-[36px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-sm sm:text-xs outline-none font-bold tabular-nums"
+                                />
+                              </div>
+                              <div>
+                                <label
+                                  htmlFor={`room-wid-${idx}`}
+                                  className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-0.5"
+                                >
+                                  Width (ft)
+                                </label>
+                                <input
+                                  id={`room-wid-${idx}`}
+                                  type="number"
+                                  inputMode="decimal"
+                                  step="0.5"
+                                  min="0"
+                                  autoComplete="off"
+                                  value={room.wid ?? ''}
+                                  onChange={(e) =>
+                                    handleMeasureDimChange(idx, 'wid', e.target.value)
+                                  }
+                                  placeholder="W"
+                                  className="w-full min-h-[36px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-sm sm:text-xs outline-none font-bold tabular-nums"
+                                />
+                              </div>
+                              {measureSurface === 'WALLS' && (
+                                <div>
+                                  <label
+                                    htmlFor={`room-hgt-${idx}`}
+                                    className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-0.5"
+                                  >
+                                    Wall Height (ft)
+                                  </label>
+                                  <input
+                                    id={`room-hgt-${idx}`}
+                                    type="number"
+                                    inputMode="decimal"
+                                    step="0.5"
+                                    min="0"
+                                    autoComplete="off"
+                                    value={room.hgt ?? ''}
+                                    onChange={(e) =>
+                                      handleMeasureDimChange(idx, 'hgt', e.target.value)
+                                    }
+                                    placeholder="e.g. 9"
+                                    className="w-full min-h-[36px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-sm sm:text-xs outline-none font-bold tabular-nums"
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
                       </div>
 
                       {/* Subtle summary pills ONLY when paint specs or prep items are already set */}
@@ -2489,10 +2797,10 @@ export const JobModal: React.FC<JobModalProps> = ({
               isOpen={openDrawers.paintSpecs}
               onToggle={() => toggleDrawer('paintSpecs')}
             >
-              {/* Per-Room Paint Spec Cards */}
+              {/* Per-Room Paint Spec Cards (Product, Color, Sheen & Show Paint checkbox only) */}
               {rooms.length === 0 ? (
                 <div className="bg-[var(--bg)] border border-dashed border-[var(--border)] rounded-xl p-3 text-center text-xs text-[var(--text-muted)]">
-                  Add a room above to set paint product, color, sheen, or custom gallon overrides.
+                  Add a room above to set paint product, color, and sheen.
                 </div>
               ) : (
                 <div className="space-y-2.5">
@@ -2506,20 +2814,16 @@ export const JobModal: React.FC<JobModalProps> = ({
                     const hasCustomLegacySheen =
                       Boolean(cleanSheen) &&
                       !(PAINT_SHEEN_OPTIONS as readonly string[]).includes(cleanSheen);
-                    const roomExactGals = getRoomExactGals(room);
-                    const isCustomRoomGals = Boolean(room.og && parseFloat(room.og) > 0);
 
                     return (
                       <div
                         key={idx}
+                        data-paint-spec-card={idx}
                         className="bg-[var(--bg)] border border-[var(--border)] rounded-xl p-3 space-y-2.5"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-extrabold text-[var(--text)] truncate">
                             {room.n.trim() || `Room #${idx + 1}`}
-                          </span>
-                          <span className="text-[10.5px] font-bold text-[var(--accent)] shrink-0 tabular-nums">
-                            {formatExactGallons(roomExactGals)} gal (exact, 2 coats)
                           </span>
                         </div>
 
@@ -2614,45 +2918,15 @@ export const JobModal: React.FC<JobModalProps> = ({
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2 items-end pt-1">
-                          <div>
-                            <div className="flex items-center justify-between gap-1 mb-1">
-                              <label
-                                htmlFor={`room-og-${idx}`}
-                                className="text-[8.5px] uppercase font-bold text-[var(--text-muted)]"
-                              >
-                                Room Gallons
-                              </label>
-                              <AutoCustomTag
-                                testId={`room-gal-${idx}`}
-                                isCustom={isCustomRoomGals}
-                                resetTitle="Reset room gallons to formula auto-calculation"
-                                onReset={() => resetRoomGallonsToAuto(idx)}
-                              />
-                            </div>
-                            <input
-                              id={`room-og-${idx}`}
-                              type="number"
-                              step="0.1"
-                              min="0"
-                              inputMode="decimal"
-                              autoComplete="off"
-                              value={room.og || ''}
-                              onChange={(e) => updateRoom(idx, 'og', e.target.value)}
-                              placeholder={`Auto (${formatExactGallons(roomExactGals)} gal)`}
-                              className="w-full min-h-[36px] bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-xs outline-none font-bold tabular-nums"
-                            />
-                          </div>
-                          <label className="flex items-center gap-2 pb-1.5 cursor-pointer text-xs text-[var(--text-muted)] font-semibold">
-                            <input
-                              type="checkbox"
-                              checked={room.sp !== false}
-                              onChange={(e) => updateRoom(idx, 'sp', e.target.checked)}
-                              className="w-4 h-4 rounded"
-                            />
-                            <span>Show paint on estimate</span>
-                          </label>
-                        </div>
+                        <label className="flex items-center gap-2 pt-0.5 cursor-pointer text-xs text-[var(--text-muted)] font-semibold">
+                          <input
+                            type="checkbox"
+                            checked={room.sp !== false}
+                            onChange={(e) => updateRoom(idx, 'sp', e.target.checked)}
+                            className="w-4 h-4 rounded"
+                          />
+                          <span>Show paint on estimate</span>
+                        </label>
                       </div>
                     );
                   })}
@@ -2669,7 +2943,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                     Whole-Gallon Coatings Totaler
                   </span>
                   <span className="text-[10px] font-bold text-[var(--text-muted)]">
-                    Always rounds up (Math.ceil)
+                    Always rounds up to the next full gallon
                   </span>
                 </div>
 
@@ -2700,7 +2974,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                     )}
                   </div>
 
-                  {/* Price per Gallon ($65 Int / $75 Ext default) */}
+                  {/* Price per Gallon ($75 standard default) */}
                   <div className="bg-[var(--bg)]/70 rounded-lg p-2 border border-[var(--border)]/70 space-y-1">
                     <div className="flex items-center justify-between gap-1">
                       <label
@@ -2712,7 +2986,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                       <AutoCustomTag
                         testId="paint-gal-rate"
                         isCustom={manualPaintPrice}
-                        resetTitle={`Reset to ${jobType === 'EXTERIOR' ? 'Exterior $75' : 'Interior $65'}/gal`}
+                        resetTitle={`Reset to standard $${DEFAULT_PAINT_PRICE_PER_GAL}/gal`}
                         onReset={() => {
                           setPaintPricePerGal(getDefaultPaintPricePerGal(jobType));
                           setManualPaintPrice(false);

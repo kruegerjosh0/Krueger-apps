@@ -146,7 +146,9 @@ import {
   resolveApproxWisconsinCoords,
 } from './utils/mapHelpers';
 import {
+  computeProjectPaintGallons,
   duplicateJobProject,
+  getDefaultPaintPricePerGal,
   getLocalTodayIso,
   isJobCompletedOrPaid,
   normalizeLegacyJob,
@@ -1828,22 +1830,32 @@ export default function App() {
     let targetCust: Customer | null = null;
     let targetJob: JobProject | null = null;
 
+    const defaultIntGalRate = getDefaultPaintPricePerGal('INTERIOR');
+    const calcSingleRoomRoundedGals = computeProjectPaintGallons(
+      [newRoom],
+      constants.spreadRate || 350
+    ).roundedTotal;
+
     if (payload.customerId === 'NEW') {
       const now = Date.now();
       const newJob: JobProject = {
         id: now + 1,
         title: 'Calculated Paint Estimate',
         date: new Date().toLocaleDateString(),
+        jobType: 'INTERIOR',
         status: 'DRAFT',
         showLaborTotal: true,
         showOverallTotal: false,
         matsIncluded: false,
         paintRate: '1.00',
+        paintPricePerGal: defaultIntGalRate,
+        manualPaintPrice: false,
+        manualCoatingsOverride: false,
         repairRate: constants.repairRate || 75,
         disc: 0,
         discType: 'PCT',
         discLabel: '',
-        matVal: Math.round((parseFloat(payload.gallons) || 0) * (constants.paintCostPerGal || 65)),
+        matVal: Math.round(calcSingleRoomRoundedGals * defaultIntGalRate),
         sunVal: 0,
         depo: 0,
         payments: [],
@@ -1883,16 +1895,47 @@ export default function App() {
       if (openJobIdx > -1) {
         const job = existingJobs[openJobIdx];
         const nextRooms = [...(job.rooms || []), newRoom];
+        const jobType = job.jobType === 'EXTERIOR' ? 'EXTERIOR' : 'INTERIOR';
+        const jobGalRate =
+          job.paintPricePerGal && Number(job.paintPricePerGal) > 0
+            ? Number(job.paintPricePerGal)
+            : getDefaultPaintPricePerGal(jobType);
+        const nextRoundedGals = computeProjectPaintGallons(
+          nextRooms,
+          constants.spreadRate || 350
+        ).roundedTotal;
+        const nextMatVal = job.matsIncluded
+          ? 0
+          : job.manualCoatingsOverride
+          ? job.matVal
+          : Math.round(nextRoundedGals * jobGalRate);
         const nextEstimate = job.estimate
-          ? {
-              ...job.estimate,
-              rooms: [...(job.estimate.rooms || []), newRoom],
-              updatedAt: new Date().toISOString(),
-            }
+          ? (() => {
+              const estRooms = [...(job.estimate.rooms || []), newRoom];
+              const estRounded = computeProjectPaintGallons(
+                estRooms,
+                constants.spreadRate || 350
+              ).roundedTotal;
+              const estRate =
+                job.estimate.paintPricePerGal && Number(job.estimate.paintPricePerGal) > 0
+                  ? Number(job.estimate.paintPricePerGal)
+                  : jobGalRate;
+              return {
+                ...job.estimate,
+                rooms: estRooms,
+                matVal: job.estimate.matsIncluded
+                  ? 0
+                  : job.estimate.manualCoatingsOverride
+                  ? job.estimate.matVal
+                  : Math.round(estRounded * estRate),
+                updatedAt: new Date().toISOString(),
+              };
+            })()
           : undefined;
         const updatedJob: JobProject = {
           ...job,
           rooms: nextRooms,
+          matVal: nextMatVal,
           ...(nextEstimate ? { estimate: nextEstimate } : {}),
         };
         existingJobs[openJobIdx] = updatedJob;
@@ -1902,16 +1945,20 @@ export default function App() {
           id: Date.now(),
           title: 'Calculated Paint Estimate',
           date: new Date().toLocaleDateString(),
+          jobType: 'INTERIOR',
           status: 'DRAFT',
           showLaborTotal: true,
           showOverallTotal: false,
           matsIncluded: false,
           paintRate: '1.00',
+          paintPricePerGal: defaultIntGalRate,
+          manualPaintPrice: false,
+          manualCoatingsOverride: false,
           repairRate: constants.repairRate || 75,
           disc: 0,
           discType: 'PCT',
           discLabel: '',
-          matVal: Math.round((parseFloat(payload.gallons) || 0) * (constants.paintCostPerGal || 65)),
+          matVal: Math.round(calcSingleRoomRoundedGals * defaultIntGalRate),
           sunVal: 0,
           depo: 0,
           payments: [],

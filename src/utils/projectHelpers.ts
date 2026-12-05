@@ -42,8 +42,25 @@ export const ROOM_QUICK_PRESETS: readonly { label: string; title: string }[] = [
   { label: '+ Bathroom', title: 'Bathroom' },
   { label: '+ Kitchen/Living', title: 'Kitchen / Living Room' },
   { label: '+ Trim & Doors', title: 'Trim & Doors' },
+  { label: '+ Ceiling', title: 'Ceiling' },
   { label: '+ Exterior Siding', title: 'Exterior Siding' },
 ] as const;
+
+export const EXTERIOR_ROOM_QUICK_PRESETS: readonly { label: string; title: string }[] = [
+  { label: '+ Exterior Siding', title: 'Exterior Siding' },
+  { label: '+ Fascia & Soffits', title: 'Fascia & Soffits' },
+  { label: '+ Ext. Trim & Doors', title: 'Exterior Trim & Doors' },
+  { label: '+ Deck / Porch', title: 'Deck / Porch' },
+  { label: '+ Garage / Shed', title: 'Garage / Shed' },
+  { label: '+ Foundation / Stucco', title: 'Foundation / Stucco' },
+  { label: '+ Interior Room', title: 'Interior Room' },
+] as const;
+
+export function getRoomQuickPresetsForJobType(
+  jobType: JobSurfaceType
+): readonly { label: string; title: string }[] {
+  return jobType === 'EXTERIOR' ? EXTERIOR_ROOM_QUICK_PRESETS : ROOM_QUICK_PRESETS;
+}
 
 export const ROOM_SQFT_PRESETS: readonly { label: string; sqft: number }[] = [
   { label: 'Small (100 sf)', sqft: 100 },

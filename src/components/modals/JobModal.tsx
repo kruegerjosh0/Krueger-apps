@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ClipboardCheck,
   CloudSun,
+  CloudUpload,
   Contact,
   Copy,
   FileText,
@@ -22,6 +23,7 @@ import {
   ShoppingCart,
   Sun,
   Trash2,
+  User,
   Wrench,
   X,
 } from 'lucide-react';
@@ -40,15 +42,16 @@ import {
   DEFAULT_PAINT_PRICE_PER_GAL,
   INTERIOR_DEFAULT_GAL_RATE,
   EXTERIOR_DEFAULT_GAL_RATE,
-  ROOM_QUICK_PRESETS,
   ROOM_SQFT_PRESETS,
   PAINT_PRODUCT_OPTIONS,
   PAINT_SHEEN_OPTIONS,
   getDefaultPaintPricePerGal,
   resolveEffectivePaintPricePerGal,
   getPrepCategoriesForJobType,
+  getRoomQuickPresetsForJobType,
   getSurfaceRepairPresetsForJobType,
   normalizePipelineStage,
+  formatScheduledDate,
   isPrepLineChecked,
   togglePrepScopeLine,
   hasAnyCheckedPrepLine,
@@ -97,6 +100,8 @@ interface JobModalProps {
     docType: 'ESTIMATE' | 'BILL',
     customerPatch?: CustomerContactPatch
   ) => void;
+  onSaveAndCloudSync?: (savedJob: JobProject, customerPatch?: CustomerContactPatch) => void;
+  cloudSyncState?: 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
   onDuplicateJob?: (sourceJob: JobProject, customerOverride?: Customer) => void;
   onDeleteJob?: (jobId: number, customerOverride?: Customer) => void;
   onSendToShoppingList?: (customer: Customer, job: JobProject) => void;
@@ -304,6 +309,8 @@ export const JobModal: React.FC<JobModalProps> = ({
   onUpdateCustomer,
   onSaveJob,
   onSaveAndPreviewPdf,
+  onSaveAndCloudSync,
+  cloudSyncState,
   onDuplicateJob,
   onDeleteJob,
   onSendToShoppingList,
@@ -347,6 +354,11 @@ export const JobModal: React.FC<JobModalProps> = ({
   // Top-right "More (⋮)" dropdown menu state
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Collapsible "Customer & Job Details" bar at top (starts collapsed when customer already has a name)
+  const [customerDetailsOpen, setCustomerDetailsOpen] = useState<boolean>(
+    !Boolean((customer.name || '').trim())
+  );
 
   // Secondary collapsible accordion drawers start COLLAPSED by default
   const [openDrawers, setOpenDrawers] = useState<{
@@ -795,8 +807,9 @@ export const JobModal: React.FC<JobModalProps> = ({
   });
   const balanceDue = Math.max(0, grossTotal - totalPaid);
 
-  // Filtered prep categories & repair presets matching Interior / Exterior switch
+  // Filtered prep categories, room quick presets & repair presets matching Interior / Exterior switch
   const filteredPrepCategories = getPrepCategoriesForJobType(jobType);
+  const filteredRoomQuickPresets = getRoomQuickPresetsForJobType(jobType);
   const filteredRepairPresets = getSurfaceRepairPresetsForJobType(jobType);
 
   const shiftIndexMap = <T,>(map: Record<number, T>, removedIdx: number): Record<number, T> => {
@@ -1364,6 +1377,23 @@ export const JobModal: React.FC<JobModalProps> = ({
     onClose();
   };
 
+  const handleManualCloudSyncSave = () => {
+    setMoreMenuOpen(false);
+    const patch = getCustomerContactPatch();
+    const saved = buildSavedJobPayload();
+    if (onSaveAndCloudSync) {
+      onSaveAndCloudSync(saved, patch);
+      return;
+    }
+    onSaveJob(saved, patch);
+    onToast('✔ Saved locally');
+  };
+
+  const handleAddChangeOrder = () => {
+    handleAddRoom('Change Order — ');
+    onToast('➕ Added Change Order line item to Final Bill');
+  };
+
   const handleSaveAndPreview = (docType: 'ESTIMATE' | 'BILL') => {
     const patch = getCustomerContactPatch();
     const saved = buildSavedJobPayload({ ensureFinalBill: docType === 'BILL' });
@@ -1401,8 +1431,10 @@ export const JobModal: React.FC<JobModalProps> = ({
   const handleDuplicateCurrentProject = () => {
     setMoreMenuOpen(false);
     if (!onDuplicateJob) return;
+    const patch = getCustomerContactPatch();
+    const liveCustomer = patch ? { ...customer, ...patch } : customer;
     const sourceJob = buildSavedJobPayload();
-    onDuplicateJob(sourceJob, customer);
+    onDuplicateJob(sourceJob, liveCustomer);
   };
 
   const handleClearResetForm = () => {
@@ -1553,6 +1585,21 @@ export const JobModal: React.FC<JobModalProps> = ({
                   >
                     <Receipt className="w-4 h-4 text-[#30d158] shrink-0" />
                     <span>Generate Final Bill PDF</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-more-action="manual-cloud-sync"
+                    onClick={handleManualCloudSyncSave}
+                    className="w-full px-3.5 py-2.5 text-left text-xs font-bold text-[var(--text)] hover:bg-[var(--surface-subtle)] flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <CloudUpload className="w-4 h-4 text-sky-400 shrink-0" />
+                    <span>
+                      {cloudSyncState === 'syncing'
+                        ? 'Syncing to Cloud...'
+                        : 'Manual Cloud Sync / Save'}
+                    </span>
                   </button>
 
                   <button
@@ -1787,261 +1834,471 @@ export const JobModal: React.FC<JobModalProps> = ({
             </div>
           </section>
 
-          {/* ESSENTIAL SECTION 1: Customer Name & Contact Info (Expanded Upfront) */}
-          <section
-            data-core-section="customer-contact"
-            className="bg-[var(--surface-subtle)]/65 border border-[var(--border)] rounded-2xl p-3.5 space-y-2.5"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-[11px] font-black uppercase tracking-wider text-[var(--accent)]">
-                Customer &amp; Contact
-              </h3>
-              {clientCity && (
-                <span className="text-[10px] font-bold text-[var(--text-muted)] truncate">
-                  {clientCity}
+          {/* FINAL BILL MODE PANEL: 50% Deposit Received, Balance Due, Change Orders & Extra Materials */}
+          {activeDocMode === 'FINAL_BILL' && (
+            <section
+              data-final-bill-panel="true"
+              className="bg-emerald-500/10 border border-emerald-500/35 rounded-2xl p-3.5 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5">
+                  <Receipt className="w-4 h-4 text-[#30d158] shrink-0" />
+                  <h3 className="text-[11px] font-black uppercase tracking-wider text-[#30d158]">
+                    Final Bill • Deposit &amp; Change Orders
+                  </h3>
+                </div>
+                <span className="text-[10.5px] font-extrabold text-emerald-300 tabular-nums">
+                  50% Day-One Deposit: ${fiftyPercentDeposit.toLocaleString()}
                 </span>
-              )}
-            </div>
+              </div>
 
-            {customers.length > 0 && (
-              <div>
-                <label
-                  htmlFor="estimate-customer-select"
-                  className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] tracking-wider block mb-1"
+              {/* Live Gross / Deposit Paid / Remaining Balance Due */}
+              <div className="grid grid-cols-3 gap-2 bg-[var(--bg)] p-2.5 rounded-xl border border-[var(--border)] text-center">
+                <div className="min-w-0">
+                  <span className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block">
+                    Bill Gross
+                  </span>
+                  <span
+                    data-final-bill-gross="true"
+                    className="text-xs sm:text-sm font-black text-[var(--text)] tabular-nums"
+                  >
+                    ${grossTotal.toLocaleString()}
+                  </span>
+                </div>
+                <div className="min-w-0">
+                  <span className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block">
+                    Deposit / Paid
+                  </span>
+                  <span
+                    data-final-bill-paid="true"
+                    className="text-xs sm:text-sm font-black text-[#30d158] tabular-nums"
+                  >
+                    -${totalPaid.toLocaleString()}
+                  </span>
+                </div>
+                <div className="min-w-0">
+                  <span className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block">
+                    Balance Due
+                  </span>
+                  <span
+                    data-final-bill-balance="true"
+                    className={`text-xs sm:text-sm font-black tabular-nums ${
+                      balanceDue === 0 ? 'text-[#30d158]' : 'text-amber-300'
+                    }`}
+                  >
+                    ${balanceDue.toLocaleString()}
+                  </span>
+                </div>
+              </div>
+
+              {/* Quick 50% Deposit & Payment Actions */}
+              <div className="grid grid-cols-1 min-[390px]:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  data-final-bill-log-deposit-btn="true"
+                  onClick={logFiftyPercentDeposit}
+                  className="min-h-[38px] py-2 px-3 bg-[var(--accent-secondary)] text-white text-xs font-extrabold rounded-xl cursor-pointer active:scale-95 transition-transform"
                 >
-                  Existing Customer / Lead
-                </label>
-                <select
-                  id="estimate-customer-select"
-                  value={customer.id}
-                  onChange={(e) => handleSelectExistingCustomer(e.target.value)}
-                  className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-xl px-3 py-2 text-sm sm:text-xs font-semibold outline-none cursor-pointer"
+                  ⚡ Log 50% Deposit (${fiftyPercentDeposit.toLocaleString()})
+                </button>
+                <button
+                  type="button"
+                  data-final-bill-mark-paid-btn="true"
+                  onClick={markJobPaid}
+                  className="min-h-[38px] py-2 px-3 bg-[#30d158] text-[#081c0d] text-xs font-black rounded-xl cursor-pointer active:scale-95 transition-transform"
                 >
-                  {customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                      {c.address ? ` — ${c.address}` : ''}
-                    </option>
+                  ✔ Mark Paid &amp; Close
+                </button>
+              </div>
+
+              {/* Inline Deposit / Payments Received List */}
+              {payments.length > 0 && (
+                <div className="space-y-1.5">
+                  {payments.map((p, idx) => (
+                    <div
+                      key={idx}
+                      data-final-bill-payment={idx}
+                      className="flex gap-2 items-center bg-[var(--bg)] p-2 rounded-lg border border-[var(--border)]"
+                    >
+                      <input
+                        type="date"
+                        autoComplete="off"
+                        value={p.date}
+                        onChange={(e) => {
+                          const updated = [...payments];
+                          updated[idx] = { ...updated[idx], date: e.target.value };
+                          setPayments(updated);
+                        }}
+                        className="bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] rounded-md px-2 py-1 text-xs outline-none"
+                      />
+                      <div className="relative flex-1 min-w-0">
+                        <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[11px] font-bold text-[#30d158] pointer-events-none">
+                          $
+                        </span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          autoComplete="off"
+                          value={p.amt || ''}
+                          onChange={(e) => {
+                            const updated = [...payments];
+                            updated[idx] = {
+                              ...updated[idx],
+                              amt: parseFloat(e.target.value) || 0,
+                            };
+                            setPayments(updated);
+                          }}
+                          placeholder="Amount"
+                          className="w-full bg-[var(--surface)] border border-[var(--border)] text-[#30d158] rounded-md pl-5 pr-2 py-1 text-xs outline-none font-black tabular-nums"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPayments(payments.filter((_, i) => i !== idx))}
+                        aria-label="Remove payment"
+                        className="text-red-400 hover:bg-red-500/10 p-1.5 rounded-lg cursor-pointer shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   ))}
-                </select>
+                </div>
+              )}
+
+              {/* Post-Estimate Change Orders & Extra Materials */}
+              <div className="grid grid-cols-1 min-[400px]:grid-cols-[1.2fr_1fr] gap-2 pt-2 border-t border-emerald-500/25 items-end">
+                <button
+                  type="button"
+                  data-add-change-order-btn="true"
+                  onClick={handleAddChangeOrder}
+                  className="min-h-[38px] px-3 py-2 bg-[var(--bg)] hover:bg-[var(--border)]/40 border border-dashed border-emerald-400/60 text-emerald-300 text-xs font-extrabold rounded-xl cursor-pointer flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Change Order / Extra Work</span>
+                </button>
+                <div className="min-w-0">
+                  <label
+                    htmlFor="final-bill-extra-mats"
+                    className="text-[9px] uppercase font-bold text-emerald-300/90 block mb-1"
+                  >
+                    Extra Materials / Sundries ($)
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-[var(--text-muted)] pointer-events-none">
+                      $
+                    </span>
+                    <input
+                      id="final-bill-extra-mats"
+                      data-final-bill-extra-mats="true"
+                      type="number"
+                      min="0"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      disabled={matsIncluded}
+                      value={sunVal || ''}
+                      onChange={(e) => setSunVal(Math.max(0, parseFloat(e.target.value) || 0))}
+                      placeholder={matsIncluded ? 'Included ($0)' : '0'}
+                      className="w-full min-h-[38px] bg-[var(--bg)] border border-[var(--border)] focus:border-[#30d158] text-[var(--text)] rounded-xl pl-6 pr-2.5 py-1.5 text-xs font-bold outline-none disabled:opacity-45 tabular-nums"
+                    />
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* COLLAPSIBLE BAR: Customer & Job Details (Phone, Email, Address, Status & Scheduled Date) */}
+          <section
+            data-core-section="customer-job-details"
+            className="bg-[var(--surface-subtle)]/65 border border-[var(--border)] rounded-2xl overflow-hidden"
+          >
+            <button
+              type="button"
+              data-customer-details-toggle="true"
+              aria-expanded={customerDetailsOpen}
+              onClick={() => setCustomerDetailsOpen((prev) => !prev)}
+              className="w-full px-3.5 py-3 flex items-center justify-between gap-2.5 text-left hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <span className="w-8 h-8 rounded-xl bg-[var(--bg)] border border-[var(--border)] text-[var(--accent)] flex items-center justify-center shrink-0">
+                  <User className="w-4 h-4" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-[var(--accent)]">
+                      Customer &amp; Job Details
+                    </span>
+                    <span className="text-[9.5px] font-extrabold uppercase px-1.5 py-0.5 rounded-md bg-[var(--bg)] border border-[var(--border)] text-[var(--text-muted)]">
+                      {status}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
+                    {[
+                      clientName || customer.name || 'No name',
+                      clientPhone || 'No phone',
+                      clientEmail || undefined,
+                      clientStreet || clientCity || undefined,
+                      schedDate ? `Sched: ${formatScheduledDate(schedDate)}` : 'Date TBD',
+                    ]
+                      .filter(Boolean)
+                      .join(' • ')}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="text-[10px] font-bold text-[var(--text-muted)] hidden min-[380px]:inline">
+                  {customerDetailsOpen ? 'Hide' : 'Edit'}
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 text-[var(--text-muted)] transition-transform duration-200 ${
+                    customerDetailsOpen ? 'rotate-180 text-[var(--accent)]' : ''
+                  }`}
+                />
+              </div>
+            </button>
+
+            {customerDetailsOpen && (
+              <div
+                data-customer-details-body="true"
+                className="px-3.5 pb-3.5 pt-2.5 border-t border-[var(--border)]/70 space-y-3"
+              >
+                {customers.length > 0 && (
+                  <div>
+                    <label
+                      htmlFor="estimate-customer-select"
+                      className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] tracking-wider block mb-1"
+                    >
+                      Existing Customer / Lead
+                    </label>
+                    <select
+                      id="estimate-customer-select"
+                      value={customer.id}
+                      onChange={(e) => handleSelectExistingCustomer(e.target.value)}
+                      className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-xl px-3 py-2 text-sm sm:text-xs font-semibold outline-none cursor-pointer"
+                    >
+                      {customers.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                          {c.address ? ` — ${c.address}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div>
+                    <label
+                      htmlFor="estimate-client-name"
+                      className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] block mb-1"
+                    >
+                      Customer Name
+                    </label>
+                    <input
+                      id="estimate-client-name"
+                      name="name"
+                      type="text"
+                      autoComplete="name"
+                      value={clientName}
+                      onChange={(e) => setClientName(e.target.value)}
+                      placeholder="Client full name"
+                      className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-xl px-3 py-2 text-sm sm:text-xs outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="estimate-client-phone"
+                      className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] block mb-1"
+                    >
+                      Phone Number
+                    </label>
+                    <input
+                      id="estimate-client-phone"
+                      name="tel"
+                      type="tel"
+                      autoComplete="tel"
+                      value={clientPhone}
+                      onChange={(e) => setClientPhone(e.target.value)}
+                      placeholder="(262) 000-0000"
+                      className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-xl px-3 py-2 text-sm sm:text-xs outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="estimate-client-email"
+                      className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] block mb-1"
+                    >
+                      Email Address
+                    </label>
+                    <input
+                      id="estimate-client-email"
+                      name="email"
+                      type="email"
+                      autoComplete="email"
+                      value={clientEmail}
+                      onChange={(e) => setClientEmail(e.target.value)}
+                      placeholder="name@email.com"
+                      className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-xl px-3 py-2 text-sm sm:text-xs outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-[1.5fr_1fr_0.65fr] gap-2">
+                  <div>
+                    <label
+                      htmlFor="estimate-client-street"
+                      className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] block mb-1"
+                    >
+                      Job Street Address
+                    </label>
+                    <input
+                      id="estimate-client-street"
+                      name="street-address"
+                      type="text"
+                      autoComplete="street-address"
+                      value={clientStreet}
+                      onChange={(e) => {
+                        setClientStreet(e.target.value);
+                        setManualMiles(false);
+                      }}
+                      placeholder="1425 Main St"
+                      className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-xl px-3 py-2 text-sm sm:text-xs outline-none"
+                    />
+                  </div>
+                  <div className="grid grid-cols-[1fr_96px] sm:contents gap-2">
+                    <div>
+                      <label
+                        htmlFor="estimate-client-city"
+                        className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] block mb-1"
+                      >
+                        City
+                      </label>
+                      <input
+                        id="estimate-client-city"
+                        name="city"
+                        type="text"
+                        autoComplete="address-level2"
+                        value={clientCity}
+                        onChange={(e) => {
+                          setClientCity(e.target.value);
+                          setManualMiles(false);
+                        }}
+                        placeholder="West Bend"
+                        className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-xl px-3 py-2 text-sm sm:text-xs outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="estimate-client-zip"
+                        className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] block mb-1"
+                      >
+                        Zip
+                      </label>
+                      <input
+                        id="estimate-client-zip"
+                        name="postal-code"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="postal-code"
+                        value={clientZip}
+                        onChange={(e) => {
+                          setClientZip(e.target.value);
+                          setManualMiles(false);
+                        }}
+                        placeholder="53095"
+                        className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-xl px-3 py-2 text-sm sm:text-xs outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Project Title, Status & Scheduled Job Dates */}
+                <div className="pt-2.5 border-t border-[var(--border)]/60 space-y-2.5">
+                  <div>
+                    <label
+                      htmlFor="estimate-project-title"
+                      className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] tracking-wider block mb-1"
+                    >
+                      Project Title
+                    </label>
+                    <input
+                      id="estimate-project-title"
+                      type="text"
+                      autoComplete="off"
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                      placeholder={
+                        jobType === 'EXTERIOR'
+                          ? 'e.g. Exterior Siding, Fascia & Porch Repaint'
+                          : 'e.g. Living Room, Hallway & Kitchen Repaint'
+                      }
+                      className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-xl px-3 py-2 text-sm sm:text-xs outline-none"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div>
+                      <label
+                        htmlFor="estimate-project-status"
+                        className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] tracking-wider block mb-1"
+                      >
+                        Status
+                      </label>
+                      <select
+                        id="estimate-project-status"
+                        autoComplete="off"
+                        value={status}
+                        onChange={(e) => setStatus(e.target.value as JobProject['status'])}
+                        className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] rounded-xl px-3 py-2 text-sm sm:text-xs font-semibold outline-none cursor-pointer"
+                      >
+                        <option value="DRAFT">Draft / Unquoted</option>
+                        <option value="PENDING">Pending</option>
+                        <option value="SCHEDULED">Scheduled</option>
+                        <option value="ACTIVE">Active</option>
+                        <option value="COMPLETED">Complete / Paid</option>
+                      </select>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:contents gap-2">
+                      <div>
+                        <label
+                          htmlFor="estimate-start-date"
+                          className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] tracking-wider block mb-1"
+                        >
+                          Scheduled Start Date
+                        </label>
+                        <input
+                          id="estimate-start-date"
+                          type="date"
+                          autoComplete="off"
+                          value={schedDate}
+                          onChange={(e) => setSchedDate(e.target.value)}
+                          className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] rounded-xl px-2.5 py-2 text-sm sm:text-xs outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="estimate-end-date"
+                          className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] tracking-wider block mb-1"
+                        >
+                          End Date
+                        </label>
+                        <input
+                          id="estimate-end-date"
+                          type="date"
+                          autoComplete="off"
+                          value={schedEndDate}
+                          onChange={(e) => setSchedEndDate(e.target.value)}
+                          className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] rounded-xl px-2.5 py-2 text-sm sm:text-xs outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <div>
-                <label
-                  htmlFor="estimate-client-name"
-                  className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] block mb-1"
-                >
-                  Customer Name
-                </label>
-                <input
-                  id="estimate-client-name"
-                  name="name"
-                  type="text"
-                  autoComplete="name"
-                  value={clientName}
-                  onChange={(e) => setClientName(e.target.value)}
-                  placeholder="Client full name"
-                  className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-xl px-3 py-2 text-sm sm:text-xs outline-none"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="estimate-client-phone"
-                  className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] block mb-1"
-                >
-                  Phone
-                </label>
-                <input
-                  id="estimate-client-phone"
-                  name="tel"
-                  type="tel"
-                  autoComplete="tel"
-                  value={clientPhone}
-                  onChange={(e) => setClientPhone(e.target.value)}
-                  placeholder="(262) 000-0000"
-                  className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-xl px-3 py-2 text-sm sm:text-xs outline-none"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="estimate-client-email"
-                  className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] block mb-1"
-                >
-                  Email
-                </label>
-                <input
-                  id="estimate-client-email"
-                  name="email"
-                  type="email"
-                  autoComplete="email"
-                  value={clientEmail}
-                  onChange={(e) => setClientEmail(e.target.value)}
-                  placeholder="name@email.com"
-                  className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-xl px-3 py-2 text-sm sm:text-xs outline-none"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-[1.5fr_1fr_0.65fr] gap-2">
-              <div>
-                <label
-                  htmlFor="estimate-client-street"
-                  className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] block mb-1"
-                >
-                  Street Address
-                </label>
-                <input
-                  id="estimate-client-street"
-                  name="street-address"
-                  type="text"
-                  autoComplete="street-address"
-                  value={clientStreet}
-                  onChange={(e) => {
-                    setClientStreet(e.target.value);
-                    setManualMiles(false);
-                  }}
-                  placeholder="1425 Main St"
-                  className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-xl px-3 py-2 text-sm sm:text-xs outline-none"
-                />
-              </div>
-              <div className="grid grid-cols-[1fr_96px] sm:contents gap-2">
-                <div>
-                  <label
-                    htmlFor="estimate-client-city"
-                    className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] block mb-1"
-                  >
-                    City
-                  </label>
-                  <input
-                    id="estimate-client-city"
-                    name="city"
-                    type="text"
-                    autoComplete="address-level2"
-                    value={clientCity}
-                    onChange={(e) => {
-                      setClientCity(e.target.value);
-                      setManualMiles(false);
-                    }}
-                    placeholder="West Bend"
-                    className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-xl px-3 py-2 text-sm sm:text-xs outline-none"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="estimate-client-zip"
-                    className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] block mb-1"
-                  >
-                    Zip
-                  </label>
-                  <input
-                    id="estimate-client-zip"
-                    name="postal-code"
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="postal-code"
-                    value={clientZip}
-                    onChange={(e) => {
-                      setClientZip(e.target.value);
-                      setManualMiles(false);
-                    }}
-                    placeholder="53095"
-                    className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-xl px-3 py-2 text-sm sm:text-xs outline-none"
-                  />
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {/* ESSENTIAL SECTION 2: Project Title, Status & Scheduled Date (Expanded Upfront) */}
-          <section
-            data-core-section="project-schedule"
-            className="bg-[var(--surface-subtle)]/65 border border-[var(--border)] rounded-2xl p-3.5 space-y-2.5"
-          >
-            <h3 className="text-[11px] font-black uppercase tracking-wider text-[var(--accent)]">
-              Project Status &amp; Schedule
-            </h3>
-
-            <div>
-              <label
-                htmlFor="estimate-project-title"
-                className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] tracking-wider block mb-1"
-              >
-                Project Title
-              </label>
-              <input
-                id="estimate-project-title"
-                type="text"
-                autoComplete="off"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g. Living Room, Hallway & Kitchen Repaint"
-                className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-xl px-3 py-2 text-sm sm:text-xs outline-none"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <div>
-                <label
-                  htmlFor="estimate-project-status"
-                  className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] tracking-wider block mb-1"
-                >
-                  Status
-                </label>
-                <select
-                  id="estimate-project-status"
-                  autoComplete="off"
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value as JobProject['status'])}
-                  className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] rounded-xl px-3 py-2 text-sm sm:text-xs font-semibold outline-none cursor-pointer"
-                >
-                  <option value="DRAFT">Draft / Unquoted</option>
-                  <option value="PENDING">Pending</option>
-                  <option value="SCHEDULED">Scheduled</option>
-                  <option value="ACTIVE">Active</option>
-                  <option value="COMPLETED">Complete / Paid</option>
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 sm:contents gap-2">
-                <div>
-                  <label
-                    htmlFor="estimate-start-date"
-                    className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] tracking-wider block mb-1"
-                  >
-                    Start Date
-                  </label>
-                  <input
-                    id="estimate-start-date"
-                    type="date"
-                    autoComplete="off"
-                    value={schedDate}
-                    onChange={(e) => setSchedDate(e.target.value)}
-                    className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] rounded-xl px-2.5 py-2 text-sm sm:text-xs outline-none"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="estimate-end-date"
-                    className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] tracking-wider block mb-1"
-                  >
-                    End Date
-                  </label>
-                  <input
-                    id="estimate-end-date"
-                    type="date"
-                    autoComplete="off"
-                    value={schedEndDate}
-                    onChange={(e) => setSchedEndDate(e.target.value)}
-                    className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] rounded-xl px-2.5 py-2 text-sm sm:text-xs outline-none"
-                  />
-                </div>
-              </div>
-            </div>
-
             {weatherAlert && (
-              <div className="bg-[var(--bg)] border border-[var(--accent-border)] text-xs p-2.5 rounded-xl text-[var(--accent)] font-semibold flex items-start justify-between gap-2 leading-relaxed">
+              <div className="mx-3.5 mb-3 bg-[var(--bg)] border border-[var(--accent-border)] text-xs p-2.5 rounded-xl text-[var(--accent)] font-semibold flex items-start justify-between gap-2 leading-relaxed">
                 <span>{weatherAlert}</span>
                 <button
                   type="button"
@@ -2055,7 +2312,7 @@ export const JobModal: React.FC<JobModalProps> = ({
             )}
           </section>
 
-          {/* ESSENTIAL SECTION 3: Room / Line-Item Builder + Quick-Add Preset Pills */}
+          {/* ESSENTIAL SECTION 3: Room / Line-Item Builder + Quick-Add Preset Pills (Interior & Exterior) */}
           <section
             data-core-section="room-builder"
             className="bg-[var(--surface-subtle)]/65 border border-[var(--border)] rounded-2xl p-3.5 space-y-3"
@@ -2093,12 +2350,12 @@ export const JobModal: React.FC<JobModalProps> = ({
               )}
             </div>
 
-            {/* Quick-Add Room Preset Pills (Horizontal Row) */}
+            {/* Quick-Add Room / Scope Preset Pills (Mode-Aware: Interior & Exterior Support) */}
             <div
               data-room-presets="true"
               className="flex items-center gap-1.5 overflow-x-auto pb-1 -mx-0.5 px-0.5"
             >
-              {ROOM_QUICK_PRESETS.map((preset) => (
+              {filteredRoomQuickPresets.map((preset) => (
                 <button
                   key={preset.label}
                   type="button"
@@ -3829,7 +4086,11 @@ export const JobModal: React.FC<JobModalProps> = ({
             <div className="min-w-0 shrink-0">
               <div className="flex items-center gap-1.5">
                 <span className="text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-muted)] leading-tight">
-                  {activeDocMode === 'FINAL_BILL' ? 'Final Bill' : 'Estimate Total'}
+                  {activeDocMode === 'FINAL_BILL'
+                    ? totalPaid > 0
+                      ? 'Balance Due'
+                      : 'Final Bill'
+                    : 'Estimate Total'}
                 </span>
                 <span
                   data-live-rounded-gallons="true"
@@ -3844,8 +4105,13 @@ export const JobModal: React.FC<JobModalProps> = ({
                   activeDocMode === 'FINAL_BILL' ? 'text-[#30d158]' : 'text-[var(--text)]'
                 }`}
               >
-                ${grossTotal.toLocaleString()}
+                ${(activeDocMode === 'FINAL_BILL' && totalPaid > 0 ? balanceDue : grossTotal).toLocaleString()}
               </div>
+              {activeDocMode === 'FINAL_BILL' && totalPaid > 0 && (
+                <div className="text-[9.5px] font-bold text-[var(--text-muted)] tabular-nums leading-tight">
+                  Gross ${grossTotal.toLocaleString()} • Paid -${totalPaid.toLocaleString()}
+                </div>
+              )}
             </div>
 
             <button

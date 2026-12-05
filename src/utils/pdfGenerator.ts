@@ -393,8 +393,8 @@ export async function generateEstimateOrBillPdf(
   };
 
 
-  // 3. METADATA SECTION: Customer on Left, Date on Right
-  checkPageBreak(50);
+  // 3. METADATA SECTION: Customer Contact (Name, Address, Phone, Email) on Left; Date & Scheduled Date on Right
+  checkPageBreak(72);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(0, 0, 0);
@@ -402,29 +402,63 @@ export async function generateEstimateOrBillPdf(
   doc.text('DATE:', rightMargin, y, { align: 'right' });
 
   y += 14;
+  const metaStartY = y;
+
+  // Left Column: Customer Name, Address, Phone, Email
+  let leftY = metaStartY;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
   doc.setTextColor(0, 0, 0);
-  const custNameLines = doc.splitTextToSize(customer.name || 'Valued Client', 340);
-  doc.text(custNameLines, margin, y);
+  const custNameLines = doc.splitTextToSize(customer.name || 'Valued Client', 330);
+  doc.text(custNameLines, margin, leftY);
+  leftY += custNameLines.length * 13;
 
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.setTextColor(50, 50, 50);
+  if (customer.address && customer.address.trim()) {
+    const addrLines = doc.splitTextToSize(customer.address.trim(), 330);
+    doc.text(addrLines, margin, leftY);
+    leftY += addrLines.length * 12.5;
+  }
+  if (customer.phone && customer.phone.trim()) {
+    doc.text(customer.phone.trim(), margin, leftY);
+    leftY += 12.5;
+  }
+  if (customer.email && customer.email.trim()) {
+    const emailLines = doc.splitTextToSize(customer.email.trim(), 330);
+    doc.text(emailLines, margin, leftY);
+    leftY += emailLines.length * 12.5;
+  }
+
+  // Right Column: Document Date + Scheduled Job Date (when set)
+  let rightY = metaStartY;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(10);
   doc.setTextColor(50, 50, 50);
-  doc.text(job.date || new Date().toLocaleDateString(), rightMargin, y, { align: 'right' });
+  doc.text(job.date || new Date().toLocaleDateString(), rightMargin, rightY, { align: 'right' });
+  rightY += 15;
 
-  y += custNameLines.length * 13;
-  if (customer.address) {
-    const addrLines = doc.splitTextToSize(customer.address, 340);
-    doc.text(addrLines, margin, y);
-    y += addrLines.length * 13;
+  const rawSchedDate = (job.schedDate || job.scheduledDate || job.startDate || '').trim();
+  if (rawSchedDate) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(0, 0, 0);
+    doc.text('SCHEDULED DATE:', rightMargin, rightY, { align: 'right' });
+    rightY += 12;
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(50, 50, 50);
+    const schedLabel =
+      job.schedEndDate && job.schedEndDate.trim() && job.schedEndDate.trim() !== rawSchedDate
+        ? `${formatScheduledDate(rawSchedDate)} – ${formatScheduledDate(job.schedEndDate.trim())}`
+        : formatScheduledDate(rawSchedDate);
+    doc.text(schedLabel, rightMargin, rightY, { align: 'right' });
+    rightY += 13;
   }
-  if (customer.phone) {
-    doc.text(customer.phone, margin, y);
-    y += 16;
-  } else {
-    y += 6;
-  }
+
+  y = Math.max(leftY, rightY) + 8;
 
   // 4. SECTION: PREP WORK (Only rendered when job-level prep notes are specified)
   const rawJobPrep = (job.prepScope || '').trim();

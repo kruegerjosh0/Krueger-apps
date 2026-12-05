@@ -2081,6 +2081,25 @@ export default function App() {
     void handleGenerateDoc(savedJob, docType, 'OPEN', updatedCust, preWin);
   };
 
+  const handleSaveJobAndCloudSync = (
+    savedJob: JobProject,
+    customerPatch?: CustomerContactPatch
+  ) => {
+    if (!jobModalCustomer) return;
+    const latestBase =
+      customers.find((c) => c.id === jobModalCustomer.id) || jobModalCustomer;
+    const updatedCust = buildUpdatedCustomerWithJob(latestBase, savedJob, customerPatch);
+
+    handleUpdateCustomer(updatedCust);
+    setJobModalCustomer(updatedCust);
+    setActiveEditingJob(savedJob);
+    showToast('✔ Saved locally — triggering Cloud Sync...');
+
+    window.setTimeout(() => {
+      void handleCloudForceSync();
+    }, 60);
+  };
+
   const handleDeleteJob = (jobId: number, customerOverride?: Customer) => {
     const targetCustomer = customerOverride || activeFolderCustomer || jobModalCustomer;
     if (!targetCustomer) return;
@@ -3331,6 +3350,8 @@ export default function App() {
           onUpdateCustomer={handleUpdateCustomer}
           onSaveJob={handleSaveJob}
           onSaveAndPreviewPdf={handleSaveJobAndPreviewPdf}
+          onSaveAndCloudSync={handleSaveJobAndCloudSync}
+          cloudSyncState={cloudSyncState}
           onDuplicateJob={handleDuplicateJob}
           onDeleteJob={handleDeleteJob}
           onSendToShoppingList={handleSendJobToShoppingList}

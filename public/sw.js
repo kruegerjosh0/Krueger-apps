@@ -1,5 +1,5 @@
 // Krueger Painting OS Service Worker
-const CACHE_NAME = 'krueger-os-cache-v45';
+const CACHE_NAME = 'krueger-os-cache-v46';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',

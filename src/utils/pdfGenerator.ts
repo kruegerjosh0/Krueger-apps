@@ -8,6 +8,7 @@ import {
   computeRepairLineTotal,
   computeRepairsBreakdown,
   formatRepairHours,
+  formatRepairsSubtotalMeta,
   formatExactGallons,
   resolveEffectivePaintPricePerGal,
   applySnapshotToJobForPdf,
@@ -320,9 +321,14 @@ export async function generateEstimateOrBillPdf(
   );
 
   const repairsBreakdown = computeRepairsBreakdown(job.repairs, repairRate);
-  const repHrs = repairsBreakdown.totalHours;
-  const repMaterialsTotal = repairsBreakdown.materialsTotal;
   const repairLaborTotal = repairsBreakdown.totalCost;
+  const repairsSubtotalMeta = formatRepairsSubtotalMeta(repairsBreakdown, repairRate).replace(
+    ' × ',
+    ' @ '
+  );
+  const repairsItemMeta = formatRepairsSubtotalMeta(repairsBreakdown, repairRate, {
+    compact: true,
+  }).replace(' × ', ' @ ');
 
   const dVal = parseFloat(String(job.disc)) || 0;
   const dType = job.discType || 'PCT';
@@ -643,15 +649,25 @@ export async function generateEstimateOrBillPdf(
 
   // 6. SECTION: REPAIRS & HOURLY LABOR (distinct section separate from Painting Scope; omitted cleanly when 0 repairs)
   if (job.repairs && job.repairs.length > 0) {
-    drawSectionHeader(`REPAIRS & HOURLY LABOR  (@ $${repairRate}/hr)`);
+    drawSectionHeader(
+      repairsBreakdown.isAllFlat
+        ? 'REPAIRS & SURFACE PREP'
+        : `REPAIRS & HOURLY LABOR  (@ $${repairRate}/hr)`
+    );
     job.repairs.forEach((rep) => {
       const h = Math.max(0, parseFloat(String(rep.h)) || 0);
       const mats = Math.max(0, Math.round(parseFloat(String(rep.m)) || 0));
       const repCost = computeRepairLineTotal(rep, repairRate);
-      const hrsText = `${formatRepairHours(h)} ${h === 1 ? 'hr' : 'hrs'}`;
-      const detailParts: string[] = [`${hrsText} @ $${repairRate}/hr`];
-      if (mats > 0) detailParts.push(`+$${mats} materials`);
-      if (rep.manualCost) detailParts.push('Custom total');
+      const isFlat = Boolean(rep.manualCost && rep.cost !== undefined && rep.cost !== null);
+      const detailParts: string[] = [];
+      if (isFlat) {
+        detailParts.push('Flat / Custom Rate');
+        if (mats > 0) detailParts.push(`incl. $${mats} materials`);
+      } else {
+        const hrsText = `${formatRepairHours(h)} ${h === 1 ? 'hr' : 'hrs'}`;
+        detailParts.push(`${hrsText} @ $${repairRate}/hr`);
+        if (mats > 0) detailParts.push(`+$${mats} materials`);
+      }
       const repDesc = (rep.d || 'Surface repair').trim();
       const repMeta = detailParts.join('  •  ');
 
@@ -698,11 +714,7 @@ export async function generateEstimateOrBillPdf(
 
     // Dedicated Repairs Section Subtotal row
     checkPageBreak(26);
-    const repHrsLabel = `${formatRepairHours(repHrs)} ${repHrs === 1 ? 'hr' : 'hrs'}`;
-    const repairSubtotalLabel =
-      repMaterialsTotal > 0
-        ? `Repairs Subtotal (${repHrsLabel} @ $${repairRate}/hr + $${repMaterialsTotal} materials)`
-        : `Repairs Subtotal (${repHrsLabel} @ $${repairRate}/hr)`;
+    const repairSubtotalLabel = `Repairs Subtotal (${repairsSubtotalMeta})`;
 
     doc.setFillColor(248, 246, 240);
     doc.rect(margin, y - 4, contentWidth, 20, 'F');
@@ -767,11 +779,9 @@ export async function generateEstimateOrBillPdf(
 
   // Repairs total (distinct from Painting Scope & Coatings)
   if (job.repairs && job.repairs.length > 0) {
-    const repHrsLabel = `${formatRepairHours(repHrs)} ${repHrs === 1 ? 'hr' : 'hrs'}`;
-    const repairItemLabel =
-      repMaterialsTotal > 0
-        ? `Repairs & Hourly Labor (${repHrsLabel} @ $${repairRate}/hr + $${repMaterialsTotal} mats)`
-        : `Repairs & Hourly Labor (${repHrsLabel} @ $${repairRate}/hr)`;
+    const repairItemLabel = repairsBreakdown.isAllFlat
+      ? `Repairs (${repairsItemMeta})`
+      : `Repairs & Hourly Labor (${repairsItemMeta})`;
     drawItemizationRow(repairItemLabel, `$${repairLaborTotal}`);
   }
 

@@ -1083,10 +1083,15 @@ export function computeRepairLineTotal(rep: RepairItem, repairRate: number): num
 
 export interface RepairsBreakdown {
   totalHours: number;
+  hourlyOnlyHours: number;
+  hourlyItemCount: number;
+  flatItemCount: number;
+  hourlyMaterialsTotal: number;
   laborOnlyTotal: number;
   materialsTotal: number;
   totalCost: number;
   hasManualOverride: boolean;
+  isAllFlat: boolean;
 }
 
 export function computeRepairsBreakdown(
@@ -1094,36 +1099,101 @@ export function computeRepairsBreakdown(
   repairRate: number
 ): RepairsBreakdown {
   let totalHours = 0;
+  let hourlyOnlyHours = 0;
+  let hourlyItemCount = 0;
+  let flatItemCount = 0;
+  let hourlyMaterialsTotal = 0;
   let laborOnlyTotal = 0;
   let materialsTotal = 0;
   let totalCost = 0;
   let hasManualOverride = false;
   const rate = Math.max(0, Number(repairRate) || 0);
+  const list = repairs || [];
 
-  (repairs || []).forEach((rep) => {
+  list.forEach((rep) => {
     const hours = Math.max(0, parseFloat(String(rep.h)) || 0);
     const mats = Math.max(0, parseFloat(String(rep.m)) || 0);
+    const isFlat = Boolean(rep.manualCost && rep.cost !== undefined && rep.cost !== null);
     totalHours += hours;
     laborOnlyTotal += hours * rate;
     materialsTotal += mats;
-    if (rep.manualCost && rep.cost !== undefined && rep.cost !== null) {
+    if (isFlat) {
       hasManualOverride = true;
+      flatItemCount += 1;
+    } else {
+      hourlyItemCount += 1;
+      hourlyOnlyHours += hours;
+      hourlyMaterialsTotal += mats;
     }
     totalCost += computeRepairLineTotal(rep, rate);
   });
 
   return {
     totalHours: Math.round(totalHours * 100) / 100,
+    hourlyOnlyHours: Math.round(hourlyOnlyHours * 100) / 100,
+    hourlyItemCount,
+    flatItemCount,
+    hourlyMaterialsTotal: Math.round(hourlyMaterialsTotal),
     laborOnlyTotal: Math.round(laborOnlyTotal),
     materialsTotal: Math.round(materialsTotal),
     totalCost: Math.round(totalCost),
     hasManualOverride,
+    isAllFlat: list.length > 0 && flatItemCount === list.length,
   };
 }
 
 export function formatRepairHours(hours: number): string {
   const clean = Math.round((Number(hours) || 0) * 100) / 100;
   return String(clean);
+}
+
+/**
+ * Formats a clean human-readable Repairs Subtotal breakdown string that avoids messy
+ * repeating decimals (like "13.83 hrs") when repair items use Flat / Custom pricing.
+ */
+export function formatRepairsSubtotalMeta(
+  breakdown: RepairsBreakdown,
+  repairRate: number,
+  options?: { compact?: boolean }
+): string {
+  const compact = Boolean(options?.compact);
+
+  // All flat / custom priced repairs
+  if (breakdown.isAllFlat) {
+    const itemLabel = `${breakdown.flatItemCount} ${
+      breakdown.flatItemCount === 1 ? 'item' : 'items'
+    }`;
+    return compact ? `Flat / Custom (${itemLabel})` : `Flat / Custom Pricing (${itemLabel})`;
+  }
+
+  // Mix of hourly (AUTO) repairs and flat/custom repairs (only add hourly materials; flat items include their own)
+  if (breakdown.flatItemCount > 0 && breakdown.hourlyItemCount > 0) {
+    const hrsLabel = `${formatRepairHours(breakdown.hourlyOnlyHours)} ${
+      breakdown.hourlyOnlyHours === 1 ? 'hr' : 'hrs'
+    }`;
+    const hourlyMatsSuffix =
+      breakdown.hourlyMaterialsTotal > 0
+        ? compact
+          ? ` + $${breakdown.hourlyMaterialsTotal} mats`
+          : ` + $${breakdown.hourlyMaterialsTotal} materials`
+        : '';
+    const flatLabel = `${breakdown.flatItemCount} flat-rate ${
+      breakdown.flatItemCount === 1 ? 'item' : 'items'
+    }`;
+    return `${hrsLabel} @ $${repairRate}/hr${hourlyMatsSuffix} + ${flatLabel}`;
+  }
+
+  // Standard hourly-only repairs (or empty)
+  const hrsLabel = `${formatRepairHours(breakdown.totalHours)} ${
+    breakdown.totalHours === 1 ? 'hr' : 'hrs'
+  }`;
+  const matsSuffix =
+    breakdown.materialsTotal > 0
+      ? compact
+        ? ` + $${breakdown.materialsTotal} mats`
+        : ` + $${breakdown.materialsTotal} materials`
+      : '';
+  return `${hrsLabel} × $${repairRate}/hr${matsSuffix}`;
 }
 
 export interface SnapshotTotals {

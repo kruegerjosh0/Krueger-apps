@@ -63,6 +63,7 @@ import {
   computeRepairLineTotal,
   computeRepairsBreakdown,
   formatRepairHours,
+  formatRepairsSubtotalMeta,
   formatExactGallons,
   parseAddressParts,
   formatAddressParts,
@@ -172,6 +173,7 @@ const estimateRoundTripMilesFromHomeBase = (
 interface AutoCustomTagProps {
   isCustom: boolean;
   autoHint?: string;
+  customLabel?: string;
   resetTitle?: string;
   testId?: string;
   onReset: () => void;
@@ -180,6 +182,7 @@ interface AutoCustomTagProps {
 const AutoCustomTag: React.FC<AutoCustomTagProps> = ({
   isCustom,
   autoHint,
+  customLabel = 'Custom',
   resetTitle = 'Reset to auto-calculation',
   testId,
   onReset,
@@ -201,9 +204,9 @@ const AutoCustomTag: React.FC<AutoCustomTagProps> = ({
     <span
       data-calc-indicator={testId}
       data-calc-mode="custom"
-      className="inline-flex items-center gap-1 pl-1.5 pr-0.5 py-0.5 rounded-md text-[9px] font-extrabold uppercase tracking-wider bg-amber-500/15 text-amber-300 border border-amber-400/45 leading-none"
+      className="inline-flex items-center gap-1 pl-1.5 pr-0.5 py-0.5 rounded-md text-[9px] font-extrabold uppercase tracking-wider bg-amber-500/15 text-amber-300 border border-amber-400/45 leading-none whitespace-nowrap"
     >
-      <span>Custom</span>
+      <span>{customLabel}</span>
       <button
         type="button"
         data-calc-reset={testId || 'true'}
@@ -1080,18 +1083,70 @@ export const JobModal: React.FC<JobModalProps> = ({
     });
   };
 
-  const handleRepairLineTotalChange = (index: number, rawVal: string) => {
+  const handleRepairHoursChange = (index: number, rawVal: string) => {
     const trimmed = rawVal.trim();
     setRepairs((prev) => {
       const updated = [...prev];
+      const current = updated[index];
+      if (!current) return prev;
+      if (trimmed === '') {
+        // Clearing hours on a Flat / Custom repair keeps the exact flat dollar total with hours blank ("Flat")
+        if (current.manualCost) {
+          updated[index] = { ...current, h: 0 };
+        } else {
+          const nextItem = { ...current, h: 0, manualCost: false };
+          delete nextItem.cost;
+          updated[index] = nextItem;
+        }
+        return updated;
+      }
+      const parsedHours = Math.max(0, parseFloat(trimmed) || 0);
+      // Typing directly into Est. Hours switches back to AUTO and recalculates Line Total = (Hours × Rate) + Materials
+      const nextItem = { ...current, h: parsedHours, manualCost: false };
+      delete nextItem.cost;
+      updated[index] = nextItem;
+      return updated;
+    });
+  };
+
+  const handleRepairMaterialsChange = (index: number, rawVal: string) => {
+    const trimmed = rawVal.trim();
+    const parsedMats = trimmed === '' ? 0 : Math.max(0, parseFloat(trimmed) || 0);
+    setRepairs((prev) => {
+      const updated = [...prev];
+      const current = updated[index];
+      if (!current) return prev;
+      // Typing directly into Materials ($) switches back to AUTO and recalculates Line Total = (Hours × Rate) + Materials
+      const nextItem = { ...current, m: parsedMats, manualCost: false };
+      delete nextItem.cost;
+      updated[index] = nextItem;
+      return updated;
+    });
+  };
+
+  const handleRepairLineTotalChange = (index: number, rawVal: string) => {
+    const trimmed = rawVal.trim();
+    const effectiveRate = repairRate > 0 ? repairRate : savedDefaultRepairRate;
+    setRepairs((prev) => {
+      const updated = [...prev];
+      const current = updated[index];
+      if (!current) return prev;
       if (!trimmed) {
-        const nextItem = { ...updated[index], manualCost: false };
-        delete nextItem.cost;
-        updated[index] = nextItem;
+        updated[index] = { ...current, cost: 0, manualCost: true, h: 0 };
         return updated;
       }
       const parsed = Math.max(0, Math.round(parseFloat(trimmed) || 0));
-      updated[index] = { ...updated[index], cost: parsed, manualCost: true };
+      const mats = Math.max(0, parseFloat(String(current.m)) || 0);
+      const backCalcHours =
+        effectiveRate > 0
+          ? Math.max(0, Math.round(((parsed - mats) / effectiveRate) * 100) / 100)
+          : 0;
+      updated[index] = {
+        ...current,
+        cost: parsed,
+        manualCost: true,
+        h: backCalcHours,
+      };
       return updated;
     });
   };
@@ -1099,7 +1154,9 @@ export const JobModal: React.FC<JobModalProps> = ({
   const handleResetRepairLineTotal = (index: number) => {
     setRepairs((prev) => {
       const updated = [...prev];
-      const nextItem = { ...updated[index], manualCost: false };
+      const current = updated[index];
+      if (!current) return prev;
+      const nextItem = { ...current, manualCost: false };
       delete nextItem.cost;
       updated[index] = nextItem;
       return updated;
@@ -1471,9 +1528,13 @@ export const JobModal: React.FC<JobModalProps> = ({
   const hasJobPrepText = Boolean(prepScope.trim() || scope.trim());
   const repairsSummaryBadge =
     repairs.length > 0
-      ? `${formatRepairHours(repairHoursTotal)} ${
-          repairHoursTotal === 1 ? 'hr' : 'hrs'
-        } • $${repairLaborSubtotal.toLocaleString()}`
+      ? repairsBreakdown.isAllFlat
+        ? `Flat • $${repairLaborSubtotal.toLocaleString()}`
+        : repairsBreakdown.flatItemCount > 0
+        ? `${formatRepairHours(repairsBreakdown.hourlyOnlyHours)}h + Flat • $${repairLaborSubtotal.toLocaleString()}`
+        : `${formatRepairHours(repairHoursTotal)} ${
+            repairHoursTotal === 1 ? 'hr' : 'hrs'
+          } • $${repairLaborSubtotal.toLocaleString()}`
       : `$${repairRate}/hr`;
 
   const prepSummaryBadge = (() => {
@@ -2959,11 +3020,10 @@ export const JobModal: React.FC<JobModalProps> = ({
               title="Repairs & Hourly Labor"
               subtitle={
                 repairs.length > 0
-                  ? `${formatRepairHours(repairHoursTotal)} ${
-                      repairHoursTotal === 1 ? 'hr' : 'hrs'
-                    } @ $${repairRate}/hr${
-                      repairMaterialsTotal > 0 ? ` + $${repairMaterialsTotal} mats` : ''
-                    }`
+                  ? formatRepairsSubtotalMeta(repairsBreakdown, repairRate, { compact: true }).replace(
+                      ' × ',
+                      ' @ '
+                    )
                   : `Drywall patches, caulking, wood filler, scraping (@ $${repairRate}/hr)`
               }
               badge={repairsSummaryBadge}
@@ -3086,7 +3146,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                           </button>
                         </div>
 
-                        {/* Bottom Row: Hours, Repair Materials ($), Line Total ($) */}
+                        {/* Bottom Row: Hours, Repair Materials ($), Editable Line Total ($) */}
                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                           <div className="min-w-0">
                             <label
@@ -3103,14 +3163,8 @@ export const JobModal: React.FC<JobModalProps> = ({
                               inputMode="decimal"
                               autoComplete="off"
                               value={rep.h === 0 ? '' : rep.h}
-                              onChange={(e) =>
-                                updateRepair(
-                                  idx,
-                                  'h',
-                                  Math.max(0, parseFloat(e.target.value) || 0)
-                                )
-                              }
-                              placeholder="1.5"
+                              onChange={(e) => handleRepairHoursChange(idx, e.target.value)}
+                              placeholder={isCustomLineTotal ? 'Flat' : '1.5'}
                               className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-xs font-bold outline-none tabular-nums"
                             />
                           </div>
@@ -3134,14 +3188,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                                 inputMode="decimal"
                                 autoComplete="off"
                                 value={rep.m ? rep.m : ''}
-                                onChange={(e) => {
-                                  const raw = e.target.value.trim();
-                                  updateRepair(
-                                    idx,
-                                    'm',
-                                    raw === '' ? 0 : Math.max(0, parseFloat(raw) || 0)
-                                  );
-                                }}
+                                onChange={(e) => handleRepairMaterialsChange(idx, e.target.value)}
                                 placeholder="0"
                                 className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg pl-5 pr-2 py-1.5 text-xs font-bold outline-none tabular-nums"
                               />
@@ -3157,7 +3204,9 @@ export const JobModal: React.FC<JobModalProps> = ({
                                 Line Total ($)
                               </label>
                               <AutoCustomTag
+                                testId={`repair-line-${idx}`}
                                 isCustom={isCustomLineTotal}
+                                customLabel="Flat / Custom"
                                 onReset={() => handleResetRepairLineTotal(idx)}
                                 resetTitle="Reset line total to Hours × Rate + Materials"
                               />
@@ -3185,9 +3234,13 @@ export const JobModal: React.FC<JobModalProps> = ({
                         <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--text-muted)] pt-0.5 border-t border-[var(--border)]/50">
                           <span className="tabular-nums">
                             {isCustomLineTotal
-                              ? `Manual override (auto: ${formatRepairHours(repHours)}h × $${repairRate}/hr${
-                                  repMats > 0 ? ` + $${Math.round(repMats)} mats` : ''
-                                })`
+                              ? repHours > 0
+                                ? `Flat / Custom price (~${formatRepairHours(repHours)} hrs @ $${repairRate}/hr${
+                                    repMats > 0 ? ` + $${Math.round(repMats)} mats` : ''
+                                  })`
+                                : `Flat / Custom price${
+                                    repMats > 0 ? ` (incl. $${Math.round(repMats)} mats)` : ''
+                                  }`
                               : `${formatRepairHours(repHours)}h × $${repairRate}/hr${
                                   repMats > 0 ? ` + $${Math.round(repMats)} mats` : ''
                                 } = $${lineTotal}`}
@@ -3223,10 +3276,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                     Repairs Subtotal
                   </span>
                   <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
-                    {formatRepairHours(repairHoursTotal)}{' '}
-                    {repairHoursTotal === 1 ? 'hr' : 'hrs'} × ${repairRate}/hr
-                    {repairMaterialsTotal > 0 ? ` + $${repairMaterialsTotal} materials` : ''}
-                    {repairsBreakdown.hasManualOverride ? ' (incl. custom line)' : ''}
+                    {formatRepairsSubtotalMeta(repairsBreakdown, repairRate)}
                   </span>
                 </div>
                 <div className="text-right shrink-0">

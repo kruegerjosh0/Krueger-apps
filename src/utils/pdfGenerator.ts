@@ -7,6 +7,7 @@ import {
   computeProjectPaintGallons,
   computeRepairLineTotal,
   computeRepairsBreakdown,
+  isRepairFlatPriced,
   formatRepairHours,
   formatRepairsSubtotalMeta,
   formatExactGallons,
@@ -651,25 +652,24 @@ export async function generateEstimateOrBillPdf(
   if (job.repairs && job.repairs.length > 0) {
     drawSectionHeader(
       repairsBreakdown.isAllFlat
-        ? 'REPAIRS & SURFACE PREP'
+        ? 'REPAIRS'
         : `REPAIRS & HOURLY LABOR  (@ $${repairRate}/hr)`
     );
     job.repairs.forEach((rep) => {
       const h = Math.max(0, parseFloat(String(rep.h)) || 0);
       const mats = Math.max(0, Math.round(parseFloat(String(rep.m)) || 0));
       const repCost = computeRepairLineTotal(rep, repairRate);
-      const isFlat = Boolean(rep.manualCost && rep.cost !== undefined && rep.cost !== null);
-      const detailParts: string[] = [];
-      if (isFlat) {
-        detailParts.push('Flat / Custom Rate');
-        if (mats > 0) detailParts.push(`incl. $${mats} materials`);
-      } else {
-        const hrsText = `${formatRepairHours(h)} ${h === 1 ? 'hr' : 'hrs'}`;
-        detailParts.push(`${hrsText} @ $${repairRate}/hr`);
-        if (mats > 0) detailParts.push(`+$${mats} materials`);
-      }
+      const isFlat = isRepairFlatPriced(rep);
       const repDesc = (rep.d || 'Surface repair').trim();
-      const repMeta = detailParts.join('  •  ');
+
+      // Only show hours & hourly rate breakdown for repairs explicitly entered in Hourly Mode
+      let repMeta = '';
+      if (!isFlat) {
+        const hrsText = `${formatRepairHours(h)} ${h === 1 ? 'hr' : 'hrs'}`;
+        const detailParts: string[] = [`${hrsText} @ $${repairRate}/hr`];
+        if (mats > 0) detailParts.push(`+$${mats} materials`);
+        repMeta = detailParts.join('  •  ');
+      }
 
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10);
@@ -677,7 +677,7 @@ export async function generateEstimateOrBillPdf(
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.5);
-      const metaLines = doc.splitTextToSize(repMeta, itemTextWidth - 10);
+      const metaLines = repMeta ? doc.splitTextToSize(repMeta, itemTextWidth - 10) : [];
 
       const neededHeight = repLines.length * 14 + metaLines.length * 12 + 12;
       checkPageBreak(neededHeight);
@@ -691,12 +691,14 @@ export async function generateEstimateOrBillPdf(
       });
 
       const metaStartY = startY + repLines.length * 14;
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8.5);
-      doc.setTextColor(105, 105, 105);
-      metaLines.forEach((mText: string, mIdx: number) => {
-        doc.text(mText, margin + 10, metaStartY + mIdx * 12);
-      });
+      if (metaLines.length > 0) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8.5);
+        doc.setTextColor(105, 105, 105);
+        metaLines.forEach((mText: string, mIdx: number) => {
+          doc.text(mText, margin + 10, metaStartY + mIdx * 12);
+        });
+      }
 
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10);

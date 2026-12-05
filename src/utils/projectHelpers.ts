@@ -1062,6 +1062,10 @@ export function normalizeLegacyJob(job: JobProject): JobProject {
   };
 }
 
+export function isRepairFlatPriced(rep: RepairItem): boolean {
+  return Boolean(rep.isFlatPrice || rep.manualCost);
+}
+
 export function computeRepairLineAutoTotal(rep: RepairItem, repairRate: number): number {
   const hours = Math.max(0, parseFloat(String(rep.h)) || 0);
   const rate = Math.max(0, Number(repairRate) || 0);
@@ -1071,7 +1075,7 @@ export function computeRepairLineAutoTotal(rep: RepairItem, repairRate: number):
 
 export function computeRepairLineTotal(rep: RepairItem, repairRate: number): number {
   if (
-    rep.manualCost &&
+    isRepairFlatPriced(rep) &&
     rep.cost !== undefined &&
     rep.cost !== null &&
     Number.isFinite(Number(rep.cost))
@@ -1098,7 +1102,6 @@ export function computeRepairsBreakdown(
   repairs: RepairItem[] | undefined | null,
   repairRate: number
 ): RepairsBreakdown {
-  let totalHours = 0;
   let hourlyOnlyHours = 0;
   let hourlyItemCount = 0;
   let flatItemCount = 0;
@@ -1113,9 +1116,7 @@ export function computeRepairsBreakdown(
   list.forEach((rep) => {
     const hours = Math.max(0, parseFloat(String(rep.h)) || 0);
     const mats = Math.max(0, parseFloat(String(rep.m)) || 0);
-    const isFlat = Boolean(rep.manualCost && rep.cost !== undefined && rep.cost !== null);
-    totalHours += hours;
-    laborOnlyTotal += hours * rate;
+    const isFlat = isRepairFlatPriced(rep);
     materialsTotal += mats;
     if (isFlat) {
       hasManualOverride = true;
@@ -1123,14 +1124,17 @@ export function computeRepairsBreakdown(
     } else {
       hourlyItemCount += 1;
       hourlyOnlyHours += hours;
+      laborOnlyTotal += hours * rate;
       hourlyMaterialsTotal += mats;
     }
     totalCost += computeRepairLineTotal(rep, rate);
   });
 
+  const cleanHourlyHours = Math.round(hourlyOnlyHours * 100) / 100;
+
   return {
-    totalHours: Math.round(totalHours * 100) / 100,
-    hourlyOnlyHours: Math.round(hourlyOnlyHours * 100) / 100,
+    totalHours: cleanHourlyHours,
+    hourlyOnlyHours: cleanHourlyHours,
     hourlyItemCount,
     flatItemCount,
     hourlyMaterialsTotal: Math.round(hourlyMaterialsTotal),
@@ -1148,8 +1152,8 @@ export function formatRepairHours(hours: number): string {
 }
 
 /**
- * Formats a clean human-readable Repairs Subtotal breakdown string that avoids messy
- * repeating decimals (like "13.83 hrs") when repair items use Flat / Custom pricing.
+ * Formats a clean human-readable Repairs Subtotal breakdown string.
+ * Only sums hours from Hourly Mode repairs; shows "Flat-Rate Repairs" when all repairs are flat-priced.
  */
 export function formatRepairsSubtotalMeta(
   breakdown: RepairsBreakdown,
@@ -1158,15 +1162,12 @@ export function formatRepairsSubtotalMeta(
 ): string {
   const compact = Boolean(options?.compact);
 
-  // All flat / custom priced repairs
+  // All flat-priced repairs (zero hours calculation)
   if (breakdown.isAllFlat) {
-    const itemLabel = `${breakdown.flatItemCount} ${
-      breakdown.flatItemCount === 1 ? 'item' : 'items'
-    }`;
-    return compact ? `Flat / Custom (${itemLabel})` : `Flat / Custom Pricing (${itemLabel})`;
+    return 'Flat-Rate Repairs';
   }
 
-  // Mix of hourly (AUTO) repairs and flat/custom repairs (only add hourly materials; flat items include their own)
+  // Mix of Hourly Mode repairs and Flat Price Mode repairs
   if (breakdown.flatItemCount > 0 && breakdown.hourlyItemCount > 0) {
     const hrsLabel = `${formatRepairHours(breakdown.hourlyOnlyHours)} ${
       breakdown.hourlyOnlyHours === 1 ? 'hr' : 'hrs'
@@ -1184,14 +1185,14 @@ export function formatRepairsSubtotalMeta(
   }
 
   // Standard hourly-only repairs (or empty)
-  const hrsLabel = `${formatRepairHours(breakdown.totalHours)} ${
-    breakdown.totalHours === 1 ? 'hr' : 'hrs'
+  const hrsLabel = `${formatRepairHours(breakdown.hourlyOnlyHours)} ${
+    breakdown.hourlyOnlyHours === 1 ? 'hr' : 'hrs'
   }`;
   const matsSuffix =
-    breakdown.materialsTotal > 0
+    breakdown.hourlyMaterialsTotal > 0
       ? compact
-        ? ` + $${breakdown.materialsTotal} mats`
-        : ` + $${breakdown.materialsTotal} materials`
+        ? ` + $${breakdown.hourlyMaterialsTotal} mats`
+        : ` + $${breakdown.hourlyMaterialsTotal} materials`
       : '';
   return `${hrsLabel} × $${repairRate}/hr${matsSuffix}`;
 }

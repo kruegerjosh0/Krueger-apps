@@ -18,10 +18,11 @@ export interface RoomArea {
 
 export interface RepairItem {
   d: string; // Description
-  h: number; // Hours (supports decimals like 0.5, 1.5, 2.0)
+  h: number; // Hours (0 when flat-priced; supports decimals like 0.5, 1.5, 2.0)
   m?: number; // Optional Repair Materials ($)
-  cost?: number; // Optional manual line total override ($)
-  manualCost?: boolean; // True when user explicitly overrides line total
+  cost?: number; // Flat price ($) when isFlatPrice is true
+  isFlatPrice?: boolean; // True when priced as a flat dollar amount (no invented hours)
+  manualCost?: boolean; // Legacy alias for backward compatibility with saved records
 }
 
 export interface PaymentEntry {

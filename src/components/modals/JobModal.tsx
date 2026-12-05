@@ -277,7 +277,7 @@ const AccordionDrawer: React.FC<AccordionDrawerProps> = ({
 
       <div className="flex items-center gap-2 shrink-0">
         {badge && (
-          <span className="max-w-[130px] truncate text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]">
+          <span className="max-w-[168px] sm:max-w-[240px] truncate text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]">
             {badge}
           </span>
         )}
@@ -1540,11 +1540,16 @@ export const JobModal: React.FC<JobModalProps> = ({
       : `$${repairRate}/hr`;
 
   const prepSummaryBadge = (() => {
-    const parts: string[] = [];
-    if (totalRoomPrepCount > 0) parts.push(`${totalRoomPrepCount} room prep`);
-    if (customerSuppliedPaint || customerSuppliedSupplies) parts.push('Cust. supplied');
-    if (parts.length === 0 && hasJobPrepText) parts.push('Scope set');
-    return parts.slice(0, 2).join(' • ') || undefined;
+    const contextParts: string[] = [];
+    if (totalRoomPrepCount > 0) contextParts.push(`${totalRoomPrepCount} room prep`);
+    if (customerSuppliedPaint || customerSuppliedSupplies) contextParts.push('Cust. supplied');
+    if (contextParts.length === 0 && hasJobPrepText) contextParts.push('Scope set');
+
+    if (effectiveSunCost > 0) {
+      const sundriesTag = `$${effectiveSunCost.toLocaleString()} sundries`;
+      return contextParts.length > 0 ? `${contextParts[0]} • ${sundriesTag}` : sundriesTag;
+    }
+    return contextParts.slice(0, 2).join(' • ') || undefined;
   })();
 
   const pricingSummaryBadge = (() => {
@@ -3288,12 +3293,88 @@ export const JobModal: React.FC<JobModalProps> = ({
             <AccordionDrawer
               id="prep-shopping"
               title="Prep & Shopping List Checklist"
-              subtitle={`${jobType === 'EXTERIOR' ? 'Exterior' : 'Interior'} prep, room checklists & shopping list`}
+              subtitle={`${jobType === 'EXTERIOR' ? 'Exterior' : 'Interior'} prep, sundries, room checklists & shopping list`}
               badge={prepSummaryBadge}
               icon={<ClipboardCheck className="w-4 h-4" />}
               isOpen={openDrawers.prepShopping}
               onToggle={() => toggleDrawer('prepShopping')}
             >
+              {/* Dedicated Sundries ($) Currency Input + Quick-Tap Presets */}
+              <div
+                data-prep-sundries-card="true"
+                className="bg-[var(--bg)] border border-[var(--border)] rounded-xl p-3 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <label
+                      htmlFor="prep-sundries-input"
+                      className="text-[10px] uppercase font-extrabold text-[var(--accent)] tracking-wider block"
+                    >
+                      Sundries ($)
+                    </label>
+                    <p className="text-[10.5px] text-[var(--text-muted)]">
+                      {matsIncluded
+                        ? 'Materials Included ($0) is checked below'
+                        : 'Tape, plastic, caulk, drop cloths, roller covers & prep supplies'}
+                    </p>
+                  </div>
+                  {!matsIncluded && sunVal > 0 && (
+                    <button
+                      type="button"
+                      data-prep-sundries-clear="true"
+                      onClick={() => setSunVal(0)}
+                      className="text-[10px] font-bold text-[var(--text-muted)] hover:text-red-400 cursor-pointer shrink-0"
+                    >
+                      Clear ($0)
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative w-28 shrink-0">
+                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-black text-[var(--accent)] pointer-events-none">
+                      $
+                    </span>
+                    <input
+                      id="prep-sundries-input"
+                      data-prep-sundries-input="true"
+                      type="number"
+                      min="0"
+                      step="1"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      disabled={matsIncluded}
+                      value={sunVal || ''}
+                      onChange={(e) => setSunVal(Math.max(0, parseFloat(e.target.value) || 0))}
+                      placeholder="0"
+                      className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg pl-6 pr-2.5 py-1.5 text-sm font-black outline-none disabled:opacity-45 tabular-nums"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {[25, 50, 75, 100].map((presetAmt) => {
+                      const isSelected = !matsIncluded && Math.round(sunVal) === presetAmt;
+                      return (
+                        <button
+                          key={presetAmt}
+                          type="button"
+                          data-sundries-preset={presetAmt}
+                          disabled={matsIncluded}
+                          onClick={() => setSunVal(presetAmt)}
+                          className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold border cursor-pointer transition-all active:scale-95 disabled:opacity-40 tabular-nums ${
+                            isSelected
+                              ? 'bg-[var(--accent)] text-[#111111] border-[var(--accent)] font-black'
+                              : 'bg-[var(--surface)] text-[var(--text)] border-[var(--border)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                          }`}
+                        >
+                          ${presetAmt}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
               {/* Quick-Tap Job Prep & Setup Checklist (Filtered by Job Mode) */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -3521,48 +3602,31 @@ export const JobModal: React.FC<JobModalProps> = ({
             <AccordionDrawer
               id="pricing-terms"
               title="Discounts (% / $), Tax & 50% Deposit / Payment Terms"
-              subtitle="Discounts, rates, sundries, tax, deposit, payments & signature"
+              subtitle="Discounts, labor rate, tax, deposit, payments & signature"
               badge={pricingSummaryBadge}
               icon={<Percent className="w-4 h-4" />}
               isOpen={openDrawers.pricingTerms}
               onToggle={() => toggleDrawer('pricingTerms')}
             >
-              {/* Rates & Sundries */}
-              <div className="bg-[var(--bg)] p-3 rounded-xl border border-[var(--border)] space-y-2">
-                <span className="text-[10px] font-extrabold text-[var(--accent)] uppercase tracking-wider block">
-                  Rates &amp; Sundries
-                </span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <div>
-                    <label className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-1">
-                      Sundries &amp; Supplies ($)
-                    </label>
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      autoComplete="off"
-                      disabled={matsIncluded}
-                      value={sunVal}
-                      onChange={(e) => setSunVal(parseFloat(e.target.value) || 0)}
-                      placeholder="Tape, plastic, caulk"
-                      className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-xs outline-none disabled:opacity-40 tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[8.5px] uppercase font-bold text-[var(--text-muted)] block mb-1">
-                      Labor Rate ($/sqft)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.05"
-                      inputMode="decimal"
-                      autoComplete="off"
-                      value={paintRate}
-                      onChange={(e) => handlePaintRateChange(e.target.value)}
-                      className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-xs outline-none font-bold tabular-nums"
-                    />
-                  </div>
+              {/* Labor Rate ($/sqft) */}
+              <div className="bg-[var(--bg)] p-3 rounded-xl border border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-[10px] font-extrabold text-[var(--accent)] uppercase tracking-wider block">
+                    Labor Rate ($/sqft)
+                  </span>
+                  <span className="text-[10.5px] text-[var(--text-muted)]">
+                    Used for Sq Ft auto-calculated room pricing
+                  </span>
                 </div>
+                <input
+                  type="number"
+                  step="0.05"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  value={paintRate}
+                  onChange={(e) => handlePaintRateChange(e.target.value)}
+                  className="w-28 min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-xs outline-none font-bold tabular-nums"
+                />
               </div>
               {/* Discounts (% / $) */}
               <div className="bg-[var(--bg)] p-3 rounded-xl border border-[var(--border)] space-y-2">

@@ -799,7 +799,9 @@ export async function generateEstimateOrBillPdf(
       `Coatings (${computedPaintGals} ${fullGalUnit} @ $${perGalPrice}/gal)`,
       `$${matCost}`
     );
-    drawItemizationRow('Sundries', `$${sundriesCost}`);
+    if (sundriesCost > 0) {
+      drawItemizationRow('Sundries & Prep Materials', `$${sundriesCost}`);
+    }
   }
 
   // Optional Sales Tax

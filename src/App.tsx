@@ -2896,15 +2896,61 @@ export default function App() {
     return notes.filter((n) => isNoteActionNeeded(n, reminderNowMs)).length;
   }, [notes, reminderNowMs]);
 
+  const handleCreateQuickNote = (title: string, body: string) => {
+    const dateStr = `${new Date().toLocaleDateString()} ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    const trimmedTitle = title.trim();
+    const matchedCustomer = trimmedTitle
+      ? customers.find((c) => (c.name || '').trim().toLowerCase() === trimmedTitle.toLowerCase())
+      : undefined;
+    const newNote: FieldNote = {
+      id: Date.now(),
+      title: trimmedTitle || dateStr,
+      category: 'Notes',
+      folderId: noteFolders[0]?.id || 'job-estimate',
+      body: body.trim(),
+      pinned: false,
+      completed: false,
+      isChecklist: false,
+      ...(matchedCustomer ? { linkedCustomerId: matchedCustomer.id } : {}),
+      date: dateStr,
+    };
+    const updated = [newNote, ...notes];
+    setNotes(updated);
+    saveRecord('KMaster_Notes', updated);
+    showToast('✔ Note Saved');
+  };
+
+  const handleUpdateInlineNote = (id: number, title: string, body: string) => {
+    const dateStr = `${new Date().toLocaleDateString()} ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    const trimmedTitle = title.trim();
+    const updated = notes.map((n) =>
+      n.id === id
+        ? {
+            ...n,
+            title: trimmedTitle || n.date || dateStr,
+            body: body.trim(),
+            date: dateStr,
+          }
+        : n
+    );
+    setNotes(updated);
+    saveRecord('KMaster_Notes', updated);
+    showToast('✔ Note Saved');
+  };
+
+  const handleDeleteNoteDirect = (id: number) => {
+    const updated = notes.filter((n) => n.id !== id);
+    setNotes(updated);
+    saveRecord('KMaster_Notes', updated);
+    if (activeReminderNoteId === id) {
+      setActiveReminderNoteId(null);
+    }
+    showToast('Note Deleted');
+  };
+
   const handleDeleteNote = (id: number) => {
     if (confirm('Delete this note?')) {
-      const updated = notes.filter((n) => n.id !== id);
-      setNotes(updated);
-      saveRecord('KMaster_Notes', updated);
-      if (activeReminderNoteId === id) {
-        setActiveReminderNoteId(null);
-      }
-      showToast('Note Deleted');
+      handleDeleteNoteDirect(id);
     }
   };
 
@@ -3180,50 +3226,10 @@ export default function App() {
         {activeTab === 'notes' && (
           <NotesView
             notes={notes}
-            noteFolders={noteFolders}
             customers={customers}
-            constants={constants}
-            onOpenNoteModal={(note, defaultFolderId, autoDictate) => {
-              stopNoteDictation();
-              setEditingNote(note || null);
-              setNoteModalDefaultFolderId(
-                note?.folderId || defaultFolderId || noteFolders[0]?.id || 'job-estimate'
-              );
-              setNoteFormDueAt(note?.dueAt || '');
-              setNoteFormBody(note?.body || '');
-              setNoteFormIsChecklist(Boolean(note?.isChecklist));
-              setNoteFormLinkedCustomerId(
-                typeof note?.linkedCustomerId === 'number' ? String(note.linkedCustomerId) : ''
-              );
-              setNoteModalOpen(true);
-              if (autoDictate) {
-                setTimeout(() => {
-                  startNoteDictation();
-                }, 60);
-              }
-            }}
-            onTogglePinNote={handleTogglePinNote}
-            onToggleCompleteNote={handleToggleCompleteNote}
-            onToggleChecklistMode={handleToggleChecklistMode}
-            onToggleChecklistItem={handleToggleChecklistItem}
-            onLinkNoteToCustomer={handleLinkNoteToCustomer}
-            onUnlinkNoteFromCustomer={handleUnlinkNoteFromCustomer}
-            onConvertNoteToNewCustomer={handleConvertNoteToNewCustomer}
-            onOpenCustomerFolder={(customerId) => {
-              const target = customers.find((c) => c.id === customerId);
-              if (target) {
-                setActiveFolderCustomer(target);
-              } else {
-                showToast('Customer folder not found');
-              }
-            }}
-            onDeleteNote={handleDeleteNote}
-            onShareNote={handleShareNote}
-            onSendNoteToEstimator={handleSendNoteToEstimator}
-            onCreateFolder={handleCreateNoteFolder}
-            onRenameFolder={handleRenameNoteFolder}
-            onDeleteFolder={handleDeleteNoteFolder}
-            onToast={showToast}
+            onCreateNote={handleCreateQuickNote}
+            onUpdateNote={handleUpdateInlineNote}
+            onDeleteNote={handleDeleteNoteDirect}
           />
         )}
 

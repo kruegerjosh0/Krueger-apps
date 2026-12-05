@@ -6,6 +6,11 @@ import {
   AccentStyleMode,
   BaseThemeMode,
 } from '../../utils/themeHelpers';
+import {
+  INTERIOR_DEFAULT_GAL_RATE,
+  EXTERIOR_DEFAULT_GAL_RATE,
+  getDefaultPaintPricePerGal,
+} from '../../utils/projectHelpers';
 
 interface SettingsModalProps {
   settings: PrintSettings;
@@ -56,9 +61,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [spreadRate, setSpreadRate] = useState(constants.spreadRate);
   const [repairRate, setRepairRate] = useState(constants.repairRate);
   const [irsRate, setIrsRate] = useState(constants.irsRate);
-  const [paintCost, setPaintCost] = useState(constants.paintCostPerGal);
+  const [interiorPaintRate, setInteriorPaintRate] = useState<string>(() =>
+    String(getDefaultPaintPricePerGal('INTERIOR', constants))
+  );
+  const [exteriorPaintRate, setExteriorPaintRate] = useState<string>(() =>
+    String(getDefaultPaintPricePerGal('EXTERIOR', constants))
+  );
 
   const handleSaveAll = () => {
+    const parsedInterior = parseFloat(interiorPaintRate);
+    const parsedExterior = parseFloat(exteriorPaintRate);
+    const nextInteriorRate =
+      Number.isFinite(parsedInterior) && parsedInterior > 0
+        ? Math.round(parsedInterior * 100) / 100
+        : INTERIOR_DEFAULT_GAL_RATE;
+    const nextExteriorRate =
+      Number.isFinite(parsedExterior) && parsedExterior > 0
+        ? Math.round(parsedExterior * 100) / 100
+        : EXTERIOR_DEFAULT_GAL_RATE;
+
     onUpdateSettings({
       ...settings,
       motto: motto.trim(),
@@ -72,7 +93,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       spreadRate: Number(spreadRate) || 350,
       repairRate: Number(repairRate) || 75,
       irsRate: Number(irsRate) || 0.67,
-      paintCostPerGal: Number(paintCost) || 75,
+      paintCostPerGal: nextInteriorRate,
+      interiorPaintRate: nextInteriorRate,
+      exteriorPaintRate: nextExteriorRate,
     });
     onToast('✔ Settings Saved');
     onClose();
@@ -134,7 +157,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex flex-col p-3 sm:p-5 overflow-y-auto animate-in fade-in">
+    <div className="fixed inset-0 z-[70] bg-black/85 backdrop-blur-sm flex flex-col p-3 sm:p-5 overflow-y-auto animate-in fade-in">
       <div
         data-settings-modal="true"
         className="max-w-2xl w-full mx-auto bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 shadow-2xl space-y-4 my-auto"
@@ -282,13 +305,93 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </p>
         </div>
 
+        {/* Default Paint Pricing (Interior vs. Exterior $/gal) */}
+        <div
+          data-default-paint-pricing="true"
+          className="bg-[var(--surface-subtle)] p-3.5 rounded-xl border border-[var(--border)] border-l-4 border-l-[#34D399] space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="text-[10.5px] font-black text-[#34D399] uppercase tracking-wider">
+              🎨 Default Paint Pricing
+            </span>
+            <span className="text-[10px] font-semibold text-[var(--text-muted)]">
+              Applies to new estimates &amp; AUTO mode toggles
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label
+                htmlFor="settings-interior-paint-rate"
+                className="text-[9px] uppercase font-extrabold text-[var(--text-muted)] tracking-wider block mb-1"
+              >
+                Default Interior Paint Rate ($/gal)
+              </label>
+              <div className="relative">
+                <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-black text-[var(--accent)] pointer-events-none">
+                  $
+                </span>
+                <input
+                  id="settings-interior-paint-rate"
+                  data-settings-interior-paint-rate="true"
+                  type="number"
+                  min="1"
+                  step="1"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  value={interiorPaintRate}
+                  onChange={(e) => setInteriorPaintRate(e.target.value)}
+                  placeholder={String(INTERIOR_DEFAULT_GAL_RATE)}
+                  className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] focus:border-[#34D399] text-[var(--text)] rounded-lg pl-6 pr-10 py-2 text-sm font-black outline-none tabular-nums"
+                />
+                <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-[var(--text-muted)] pointer-events-none">
+                  /gal
+                </span>
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="settings-exterior-paint-rate"
+                className="text-[9px] uppercase font-extrabold text-[var(--text-muted)] tracking-wider block mb-1"
+              >
+                Default Exterior Paint Rate ($/gal)
+              </label>
+              <div className="relative">
+                <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-black text-[#38BDF8] pointer-events-none">
+                  $
+                </span>
+                <input
+                  id="settings-exterior-paint-rate"
+                  data-settings-exterior-paint-rate="true"
+                  type="number"
+                  min="1"
+                  step="1"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  value={exteriorPaintRate}
+                  onChange={(e) => setExteriorPaintRate(e.target.value)}
+                  placeholder={String(EXTERIOR_DEFAULT_GAL_RATE)}
+                  className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] focus:border-[#38BDF8] text-[var(--text)] rounded-lg pl-6 pr-10 py-2 text-sm font-black outline-none tabular-nums"
+                />
+                <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-[var(--text-muted)] pointer-events-none">
+                  /gal
+                </span>
+              </div>
+            </div>
+          </div>
+          <p className="text-[10px] text-[var(--text-muted)] leading-snug">
+            Custom per-estimate overrides stay protected until you tap Reset to <strong className="text-[var(--text)]">AUTO</strong>.
+          </p>
+        </div>
+
         {/* Fundamental Constants */}
         <div className="bg-[var(--surface-subtle)] p-3.5 rounded-xl border border-[var(--border)] space-y-2.5">
           <span className="text-[10px] font-bold text-[var(--accent-tertiary)] uppercase block">
-            🔢 Fundamental System Numbers & Rates
+            🔢 Fundamental System Numbers &amp; Rates
           </span>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <div>
               <label className="text-[8px] uppercase font-bold text-[var(--text-muted)] block mb-0.5">
                 Paint Spread Rate (SqFt/Gal)
@@ -311,9 +414,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="w-full bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] rounded-lg p-2 text-xs outline-none"
               />
             </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
             <div>
               <label className="text-[8px] uppercase font-bold text-[var(--text-muted)] block mb-0.5">
                 IRS Mileage Deduction Rate ($/mi)
@@ -323,17 +423,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 step="0.01"
                 value={irsRate}
                 onChange={(e) => setIrsRate(parseFloat(e.target.value) || 0)}
-                className="w-full bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] rounded-lg p-2 text-xs outline-none"
-              />
-            </div>
-            <div>
-              <label className="text-[8px] uppercase font-bold text-[var(--text-muted)] block mb-0.5">
-                Estimated Paint Cost ($/gal)
-              </label>
-              <input
-                type="number"
-                value={paintCost}
-                onChange={(e) => setPaintCost(parseFloat(e.target.value) || 0)}
                 className="w-full bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] rounded-lg p-2 text-xs outline-none"
               />
             </div>

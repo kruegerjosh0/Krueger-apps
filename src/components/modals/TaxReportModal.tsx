@@ -36,7 +36,7 @@ export const TaxReportModal: React.FC<TaxReportModalProps> = ({
       const jDate = resolveJobScheduledDate(j, c) || j.date || '';
       if (jDate && jDate.startsWith(selectedMonth)) {
         const snap = getFinalBillSnapshot(j) || getEstimateSnapshot(j);
-        const totals = computeSnapshotTotals(snap);
+        const totals = computeSnapshotTotals(snap, constants);
         const total = Math.round(totals.grossTotal || 0);
         grossRev += total;
         jobRows.push({

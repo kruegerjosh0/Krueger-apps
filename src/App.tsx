@@ -52,6 +52,7 @@ import {
   saveRecord,
   DEFAULT_PRINT_SETTINGS,
   DEFAULT_SYSTEM_CONSTANTS,
+  normalizeSystemConstants,
   buildFullBackupPayload,
   getFullBackupFilename,
   parseBackupJson,
@@ -239,7 +240,9 @@ export default function App() {
     readLocalCacheSync<PrintSettings>('KMaster_Settings', DEFAULT_PRINT_SETTINGS)
   );
   const [constants, setConstants] = useState<SystemConstants>(() =>
-    readLocalCacheSync<SystemConstants>('KMaster_Constants', DEFAULT_SYSTEM_CONSTANTS)
+    normalizeSystemConstants(
+      readLocalCacheSync<SystemConstants>('KMaster_Constants', DEFAULT_SYSTEM_CONSTANTS)
+    )
   );
   const [customLogo, setCustomLogo] = useState<string | null>(null);
 
@@ -472,8 +475,9 @@ export default function App() {
     }
 
     if (payload.constants) {
-      setConstants(payload.constants);
-      await saveRecord('KMaster_Constants', payload.constants);
+      const normalizedRestoredConstants = normalizeSystemConstants(payload.constants);
+      setConstants(normalizedRestoredConstants);
+      await saveRecord('KMaster_Constants', normalizedRestoredConstants);
       settingsGroupsRestored += 1;
       details.push('custom rates & presets');
     }
@@ -573,7 +577,9 @@ export default function App() {
       let activeWebPhotos = await loadRecord<WebPhoto[]>('KMaster_WebPhotos', []);
       const activeCustomPins = await loadRecord<SupplyStopPin[]>('KMaster_MapPins', []);
       let activeSettings = await loadRecord<PrintSettings>('KMaster_Settings', DEFAULT_PRINT_SETTINGS);
-      let activeConstants = await loadRecord<SystemConstants>('KMaster_Constants', DEFAULT_SYSTEM_CONSTANTS);
+      let activeConstants = normalizeSystemConstants(
+        await loadRecord<SystemConstants>('KMaster_Constants', DEFAULT_SYSTEM_CONSTANTS)
+      );
 
       // Check if workspace data was injected into the standalone HTML file on export
       const injectedWorkspace = typeof window !== 'undefined' ? (window as any).__INITIAL_KRUEGER_WORKSPACE__ : null;
@@ -608,7 +614,7 @@ export default function App() {
             saveRecord('KMaster_Settings', activeSettings);
           }
           if (injectedWorkspace.constants && injectedWorkspace.constants.spreadRate) {
-            activeConstants = injectedWorkspace.constants;
+            activeConstants = normalizeSystemConstants(injectedWorkspace.constants);
             saveRecord('KMaster_Constants', activeConstants);
           }
         } else if (Array.isArray(injectedCustomers) && injectedCustomers.length > 0) {
@@ -746,7 +752,7 @@ export default function App() {
             : currentLocal.settings;
         const nextConstants =
           params.applyMeta && params.meta?.constants?.spreadRate
-            ? params.meta.constants
+            ? normalizeSystemConstants(params.meta.constants)
             : currentLocal.constants;
 
         const nextCustomerFps = new Map<number, string>();
@@ -1833,7 +1839,7 @@ export default function App() {
     let targetCust: Customer | null = null;
     let targetJob: JobProject | null = null;
 
-    const defaultIntGalRate = getDefaultPaintPricePerGal('INTERIOR');
+    const defaultIntGalRate = getDefaultPaintPricePerGal('INTERIOR', constants);
     const calcSingleRoomRoundedGals = computeProjectPaintGallons(
       [newRoom],
       constants.spreadRate || 350
@@ -1898,7 +1904,7 @@ export default function App() {
       if (openJobIdx > -1) {
         const job = existingJobs[openJobIdx];
         const nextRooms = [...(job.rooms || []), newRoom];
-        const jobGalRate = resolveEffectivePaintPricePerGal(job);
+        const jobGalRate = resolveEffectivePaintPricePerGal(job, constants);
         const nextRoundedGals = computeProjectPaintGallons(
           nextRooms,
           constants.spreadRate || 350
@@ -1915,7 +1921,7 @@ export default function App() {
                 estRooms,
                 constants.spreadRate || 350
               ).roundedTotal;
-              const estRate = resolveEffectivePaintPricePerGal(job.estimate);
+              const estRate = resolveEffectivePaintPricePerGal(job.estimate, constants);
               return {
                 ...job.estimate,
                 rooms: estRooms,
@@ -3356,6 +3362,7 @@ export default function App() {
           onDeleteJob={handleDeleteJob}
           onSendToShoppingList={handleSendJobToShoppingList}
           onShareBusinessCard={() => setShareBusinessCardOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
           onToast={showToast}
         />
       )}
@@ -3794,8 +3801,9 @@ export default function App() {
             saveRecord('KMaster_Settings', newSettings);
           }}
           onUpdateConstants={(newConstants) => {
-            setConstants(newConstants);
-            saveRecord('KMaster_Constants', newConstants);
+            const normalized = normalizeSystemConstants(newConstants);
+            setConstants(normalized);
+            saveRecord('KMaster_Constants', normalized);
           }}
           onUpdateTheme={handleUpdateTheme}
           onPickAccent={handlePickAccent}

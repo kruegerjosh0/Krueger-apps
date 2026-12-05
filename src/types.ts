@@ -245,6 +245,8 @@ export interface SystemConstants {
   repairRate: number;
   irsRate: number;
   paintCostPerGal: number;
+  interiorPaintRate?: number;
+  exteriorPaintRate?: number;
 }
 
 export interface PrintSettings {

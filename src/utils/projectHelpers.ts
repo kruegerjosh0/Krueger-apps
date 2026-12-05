@@ -8,33 +8,50 @@ import {
   SystemConstants,
 } from '../types';
 
-export const DEFAULT_PAINT_PRICE_PER_GAL = 75;
-export const INTERIOR_DEFAULT_GAL_RATE = 75;
+export const INTERIOR_DEFAULT_GAL_RATE = 70;
 export const EXTERIOR_DEFAULT_GAL_RATE = 75;
+export const DEFAULT_PAINT_PRICE_PER_GAL = INTERIOR_DEFAULT_GAL_RATE;
 
-export function getDefaultPaintPricePerGal(_jobType: JobSurfaceType = 'INTERIOR'): number {
-  return DEFAULT_PAINT_PRICE_PER_GAL;
+export function getDefaultPaintPricePerGal(
+  jobType: JobSurfaceType = 'INTERIOR',
+  constants?: Partial<SystemConstants> | null
+): number {
+  if (jobType === 'EXTERIOR') {
+    const configured = Number(constants?.exteriorPaintRate);
+    return Number.isFinite(configured) && configured > 0
+      ? Math.round(configured * 100) / 100
+      : EXTERIOR_DEFAULT_GAL_RATE;
+  }
+  const configured = Number(constants?.interiorPaintRate);
+  return Number.isFinite(configured) && configured > 0
+    ? Math.round(configured * 100) / 100
+    : INTERIOR_DEFAULT_GAL_RATE;
 }
 
 /**
  * Resolves the effective $/gal paint rate for a project or snapshot.
- * Preserves an explicitly overridden custom manual rate, while ensuring ANY estimate
- * in AUTO mode uses the standard $75/gal default.
+ * Preserves an explicitly overridden custom manual rate, while ensuring estimates
+ * in AUTO mode use the configured Interior ($70 default) or Exterior ($75 default) rate.
  */
 export function resolveEffectivePaintPricePerGal(
-  snap: Pick<ProjectDocumentSnapshot, 'jobType' | 'paintPricePerGal' | 'manualPaintPrice'>
+  snap: Pick<ProjectDocumentSnapshot, 'jobType' | 'paintPricePerGal' | 'manualPaintPrice'>,
+  constants?: Partial<SystemConstants> | null
 ): number {
-  const defaultRate = getDefaultPaintPricePerGal(
-    snap.jobType === 'EXTERIOR' ? 'EXTERIOR' : 'INTERIOR'
-  );
+  const jobType: JobSurfaceType = snap.jobType === 'EXTERIOR' ? 'EXTERIOR' : 'INTERIOR';
   if (
     snap.manualPaintPrice &&
     snap.paintPricePerGal !== undefined &&
     Number(snap.paintPricePerGal) > 0
   ) {
-    return Math.round(Number(snap.paintPricePerGal));
+    return Math.round(Number(snap.paintPricePerGal) * 100) / 100;
   }
-  return defaultRate;
+  if (constants) {
+    return getDefaultPaintPricePerGal(jobType, constants);
+  }
+  if (snap.paintPricePerGal !== undefined && Number(snap.paintPricePerGal) > 0) {
+    return Math.round(Number(snap.paintPricePerGal) * 100) / 100;
+  }
+  return getDefaultPaintPricePerGal(jobType);
 }
 
 export const ROOM_QUICK_PRESETS: readonly { label: string; title: string }[] = [
@@ -921,14 +938,18 @@ export function deepCloneRoomArea(r: RoomArea): RoomArea {
 }
 
 export function deepCloneDocumentSnapshot(
-  snap: ProjectDocumentSnapshot
+  snap: ProjectDocumentSnapshot,
+  constants?: Partial<SystemConstants> | null
 ): ProjectDocumentSnapshot {
   const jobType: JobSurfaceType = snap.jobType === 'EXTERIOR' ? 'EXTERIOR' : 'INTERIOR';
-  const effectiveGalRate = resolveEffectivePaintPricePerGal({
-    jobType,
-    paintPricePerGal: snap.paintPricePerGal,
-    manualPaintPrice: snap.manualPaintPrice,
-  });
+  const effectiveGalRate = resolveEffectivePaintPricePerGal(
+    {
+      jobType,
+      paintPricePerGal: snap.paintPricePerGal,
+      manualPaintPrice: snap.manualPaintPrice,
+    },
+    constants
+  );
   const effectiveRepairRate = Number(snap.repairRate) || 75;
   return {
     jobType,
@@ -964,7 +985,8 @@ export function deepCloneDocumentSnapshot(
 
 export function createBlankDocumentSnapshot(
   defaultRepairRate = 75,
-  jobType: JobSurfaceType = 'INTERIOR'
+  jobType: JobSurfaceType = 'INTERIOR',
+  constants?: Partial<SystemConstants> | null
 ): ProjectDocumentSnapshot {
   return {
     jobType,
@@ -975,7 +997,7 @@ export function createBlankDocumentSnapshot(
     customerSuppliedSupplies: false,
     internalNotes: '',
     paintRate: '1.00',
-    paintPricePerGal: getDefaultPaintPricePerGal(jobType),
+    paintPricePerGal: getDefaultPaintPricePerGal(jobType, constants),
     manualPaintPrice: false,
     manualCoatingsOverride: false,
     repairRate: defaultRepairRate || 75,
@@ -999,52 +1021,67 @@ export function createBlankDocumentSnapshot(
  * Extracts a project's Estimate snapshot. For legacy saved projects that do not yet
  * have an explicit `estimate` property, seamlessly maps their existing top-level fields.
  */
-export function getEstimateSnapshot(job: JobProject): ProjectDocumentSnapshot {
+export function getEstimateSnapshot(
+  job: JobProject,
+  constants?: Partial<SystemConstants> | null
+): ProjectDocumentSnapshot {
   if (job.estimate) {
-    return deepCloneDocumentSnapshot({
-      ...job.estimate,
-      jobType: job.estimate.jobType || job.jobType || 'INTERIOR',
-    });
+    return deepCloneDocumentSnapshot(
+      {
+        ...job.estimate,
+        jobType: job.estimate.jobType || job.jobType || 'INTERIOR',
+      },
+      constants
+    );
   }
   const jobType: JobSurfaceType = job.jobType === 'EXTERIOR' ? 'EXTERIOR' : 'INTERIOR';
-  return deepCloneDocumentSnapshot({
-    jobType,
-    showLaborTotal: job.showLaborTotal ?? true,
-    showOverallTotal: job.showOverallTotal ?? false,
-    matsIncluded: job.matsIncluded ?? false,
-    customerSuppliedPaint: Boolean(job.customerSuppliedPaint),
-    customerSuppliedSupplies: Boolean(job.customerSuppliedSupplies),
-    internalNotes: job.internalNotes || '',
-    paintRate: job.paintRate || '1.00',
-    paintPricePerGal: resolveEffectivePaintPricePerGal({
+  return deepCloneDocumentSnapshot(
+    {
       jobType,
-      paintPricePerGal: job.paintPricePerGal,
-      manualPaintPrice: job.manualPaintPrice,
-    }),
-    manualPaintPrice: Boolean(job.manualPaintPrice),
-    manualCoatingsOverride: Boolean(job.manualCoatingsOverride),
-    repairRate: Number(job.repairRate) || 75,
-    disc: Number(job.disc) || 0,
-    discType: job.discType || 'PCT',
-    discLabel: job.discLabel || '',
-    taxRate: Number(job.taxRate) || 0,
-    paymentTerms: job.paymentTerms || '',
-    matVal: Number(job.matVal) || 0,
-    sunVal: Number(job.sunVal) || 0,
-    depo: Number(job.depo) || 0,
-    payments: Array.isArray(job.payments) ? job.payments : [],
-    prepScope: job.prepScope || '',
-    scope: job.scope || '',
-    rooms: Array.isArray(job.rooms) ? job.rooms : [],
-    repairs: Array.isArray(job.repairs) ? job.repairs : [],
-  });
+      showLaborTotal: job.showLaborTotal ?? true,
+      showOverallTotal: job.showOverallTotal ?? false,
+      matsIncluded: job.matsIncluded ?? false,
+      customerSuppliedPaint: Boolean(job.customerSuppliedPaint),
+      customerSuppliedSupplies: Boolean(job.customerSuppliedSupplies),
+      internalNotes: job.internalNotes || '',
+      paintRate: job.paintRate || '1.00',
+      paintPricePerGal: resolveEffectivePaintPricePerGal(
+        {
+          jobType,
+          paintPricePerGal: job.paintPricePerGal,
+          manualPaintPrice: job.manualPaintPrice,
+        },
+        constants
+      ),
+      manualPaintPrice: Boolean(job.manualPaintPrice),
+      manualCoatingsOverride: Boolean(job.manualCoatingsOverride),
+      repairRate: Number(job.repairRate) || 75,
+      disc: Number(job.disc) || 0,
+      discType: job.discType || 'PCT',
+      discLabel: job.discLabel || '',
+      taxRate: Number(job.taxRate) || 0,
+      paymentTerms: job.paymentTerms || '',
+      matVal: Number(job.matVal) || 0,
+      sunVal: Number(job.sunVal) || 0,
+      depo: Number(job.depo) || 0,
+      payments: Array.isArray(job.payments) ? job.payments : [],
+      prepScope: job.prepScope || '',
+      scope: job.scope || '',
+      rooms: Array.isArray(job.rooms) ? job.rooms : [],
+      repairs: Array.isArray(job.repairs) ? job.repairs : [],
+    },
+    constants
+  );
 }
 
 /**
  * Returns a deep clone of `job.finalBill` if created, or `null` otherwise.
  */
-export function getFinalBillSnapshot(job: JobProject): ProjectDocumentSnapshot | null {
-  return job.finalBill ? deepCloneDocumentSnapshot(job.finalBill) : null;
+export function getFinalBillSnapshot(
+  job: JobProject,
+  constants?: Partial<SystemConstants> | null
+): ProjectDocumentSnapshot | null {
+  return job.finalBill ? deepCloneDocumentSnapshot(job.finalBill, constants) : null;
 }
 
 export function hasFinalBill(job: JobProject): boolean {
@@ -1260,7 +1297,7 @@ export function computeSnapshotTotals(
   constants?: Partial<SystemConstants>
 ): SnapshotTotals {
   const spreadRate = constants?.spreadRate || 350;
-  const perGalPrice = resolveEffectivePaintPricePerGal(snap);
+  const perGalPrice = resolveEffectivePaintPricePerGal(snap, constants);
   const repairRate = Math.round(snap.repairRate || constants?.repairRate || 75);
 
   let laborSubtotal = 0;

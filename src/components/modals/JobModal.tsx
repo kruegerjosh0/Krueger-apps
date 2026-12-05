@@ -19,6 +19,7 @@ import {
   RotateCcw,
   Ruler,
   Save,
+  Settings,
   ShoppingCart,
   Sun,
   Trash2,
@@ -39,8 +40,6 @@ import {
 } from '../../types';
 import {
   DEFAULT_PAINT_PRICE_PER_GAL,
-  INTERIOR_DEFAULT_GAL_RATE,
-  EXTERIOR_DEFAULT_GAL_RATE,
   ROOM_SQFT_PRESETS,
   PAINT_PRODUCT_OPTIONS,
   PAINT_SHEEN_OPTIONS,
@@ -102,6 +101,7 @@ interface JobModalProps {
   onDeleteJob?: (jobId: number, customerOverride?: Customer) => void;
   onSendToShoppingList?: (customer: Customer, job: JobProject) => void;
   onShareBusinessCard?: () => void;
+  onOpenSettings?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -354,17 +354,22 @@ export const JobModal: React.FC<JobModalProps> = ({
   onDeleteJob,
   onSendToShoppingList,
   onShareBusinessCard,
+  onOpenSettings,
   onToast,
 }) => {
+  // Configured Interior ($70 default) & Exterior ($75 default) per-gallon rates from App Settings
+  const configuredInteriorGalRate = getDefaultPaintPricePerGal('INTERIOR', constants);
+  const configuredExteriorGalRate = getDefaultPaintPricePerGal('EXTERIOR', constants);
+
   // Independent Estimate & Final Bill snapshots
   const initEstSnap = job
-    ? getEstimateSnapshot(job)
-    : createBlankDocumentSnapshot(constants.repairRate || 75, 'INTERIOR');
-  const initExistingBill = job ? getFinalBillSnapshot(job) : null;
+    ? getEstimateSnapshot(job, constants)
+    : createBlankDocumentSnapshot(constants.repairRate || 75, 'INTERIOR', constants);
+  const initExistingBill = job ? getFinalBillSnapshot(job, constants) : null;
   const startInBill = initialDocMode === 'FINAL_BILL';
   const initCopiedFromEst = startInBill && !initExistingBill;
   const initBillSnap = startInBill
-    ? initExistingBill || deepCloneDocumentSnapshot(initEstSnap)
+    ? initExistingBill || deepCloneDocumentSnapshot(initEstSnap, constants)
     : initExistingBill;
   const initialActiveSnap = startInBill && initBillSnap ? initBillSnap : initEstSnap;
 
@@ -373,11 +378,14 @@ export const JobModal: React.FC<JobModalProps> = ({
       ? 'EXTERIOR'
       : 'INTERIOR';
   const initManualPaintPrice = Boolean(initialActiveSnap.manualPaintPrice);
-  const initPaintPricePerGal = resolveEffectivePaintPricePerGal({
-    jobType: initJobType,
-    paintPricePerGal: initialActiveSnap.paintPricePerGal,
-    manualPaintPrice: initManualPaintPrice,
-  });
+  const initPaintPricePerGal = resolveEffectivePaintPricePerGal(
+    {
+      jobType: initJobType,
+      paintPricePerGal: initialActiveSnap.paintPricePerGal,
+      manualPaintPrice: initManualPaintPrice,
+    },
+    constants
+  );
 
   const [activeDocMode, setActiveDocMode] = useState<ProjectDocMode>(initialDocMode);
   const [estimateDraft, setEstimateDraft] = useState<ProjectDocumentSnapshot>(initEstSnap);
@@ -389,6 +397,7 @@ export const JobModal: React.FC<JobModalProps> = ({
 
   // Top-level Interior / Exterior mode switch
   const [jobType, setJobType] = useState<JobSurfaceType>(initJobType);
+  const activeDefaultGalRate = getDefaultPaintPricePerGal(jobType, constants);
 
   // Top-right "More (⋮)" dropdown menu state
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -556,11 +565,14 @@ export const JobModal: React.FC<JobModalProps> = ({
   const loadSnapshotIntoForm = (snap: ProjectDocumentSnapshot) => {
     const nextJobType: JobSurfaceType = snap.jobType === 'EXTERIOR' ? 'EXTERIOR' : 'INTERIOR';
     const nextManualPaintPrice = Boolean(snap.manualPaintPrice);
-    const nextGalPrice = resolveEffectivePaintPricePerGal({
-      jobType: nextJobType,
-      paintPricePerGal: snap.paintPricePerGal,
-      manualPaintPrice: nextManualPaintPrice,
-    });
+    const nextGalPrice = resolveEffectivePaintPricePerGal(
+      {
+        jobType: nextJobType,
+        paintPricePerGal: snap.paintPricePerGal,
+        manualPaintPrice: nextManualPaintPrice,
+      },
+      constants
+    );
     setJobType(nextJobType);
     setPaintPricePerGal(nextGalPrice);
     setManualPaintPrice(nextManualPaintPrice);
@@ -605,13 +617,13 @@ export const JobModal: React.FC<JobModalProps> = ({
     setClientZip(parsedAddr.zip);
 
     const estSnap = job
-      ? getEstimateSnapshot(job)
-      : createBlankDocumentSnapshot(constants.repairRate || 75, 'INTERIOR');
-    const existingBill = job ? getFinalBillSnapshot(job) : null;
+      ? getEstimateSnapshot(job, constants)
+      : createBlankDocumentSnapshot(constants.repairRate || 75, 'INTERIOR', constants);
+    const existingBill = job ? getFinalBillSnapshot(job, constants) : null;
     const openInBill = initialDocMode === 'FINAL_BILL';
     const copiedFresh = openInBill && !existingBill;
     const billSnap = openInBill
-      ? existingBill || deepCloneDocumentSnapshot(estSnap)
+      ? existingBill || deepCloneDocumentSnapshot(estSnap, constants)
       : existingBill;
     const activeSnap = openInBill && billSnap ? billSnap : estSnap;
 
@@ -649,6 +661,13 @@ export const JobModal: React.FC<JobModalProps> = ({
     });
   }, [customer.id, job?.id, initialDocMode]);
 
+  // Keep AUTO mode paint rate immediately synced whenever App Settings Interior/Exterior defaults change
+  useEffect(() => {
+    if (!manualPaintPrice) {
+      setPaintPricePerGal(activeDefaultGalRate);
+    }
+  }, [activeDefaultGalRate, manualPaintPrice]);
+
   // Auto-update round-trip mileage from 2119 Barton Ave whenever address changes (unless manually overridden)
   useEffect(() => {
     if (manualMiles) return;
@@ -667,17 +686,19 @@ export const JobModal: React.FC<JobModalProps> = ({
     setRtMiles(nextMiles);
   }, [clientStreet, clientCity, clientZip, manualMiles, customer.address, customer.lat, customer.lng]);
 
-  // Switch Interior / Exterior mode -> filters prep checklist & keeps $75/gal AUTO rate unless manually customized
+  // Switch Interior / Exterior mode -> updates AUTO rate to that mode's configured default while preserving CUSTOM overrides
   const handleSwitchJobType = (nextType: JobSurfaceType) => {
     if (nextType === jobType) return;
+    const nextDefaultRate = getDefaultPaintPricePerGal(nextType, constants);
     setJobType(nextType);
     if (!manualPaintPrice) {
-      setPaintPricePerGal(getDefaultPaintPricePerGal(nextType));
+      setPaintPricePerGal(nextDefaultRate);
     }
+    const activeRateAfterSwitch = manualPaintPrice ? paintPricePerGal : nextDefaultRate;
     onToast(
       nextType === 'EXTERIOR'
-        ? `Exterior mode active — exterior prep loaded ($${manualPaintPrice ? paintPricePerGal : EXTERIOR_DEFAULT_GAL_RATE}/gal)`
-        : `Interior mode active — interior prep loaded ($${manualPaintPrice ? paintPricePerGal : INTERIOR_DEFAULT_GAL_RATE}/gal)`
+        ? `Exterior mode active — $${activeRateAfterSwitch}/gal${manualPaintPrice ? ' (Custom)' : ''}`
+        : `Interior mode active — $${activeRateAfterSwitch}/gal${manualPaintPrice ? ' (Custom)' : ''}`
     );
   };
 
@@ -1772,6 +1793,22 @@ export const JobModal: React.FC<JobModalProps> = ({
                     </button>
                   )}
 
+                  {onOpenSettings && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-more-action="app-settings"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onOpenSettings();
+                      }}
+                      className="w-full px-3.5 py-2.5 text-left text-xs font-bold text-[var(--text)] hover:bg-[var(--surface-subtle)] flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Settings className="w-4 h-4 text-[#34D399] shrink-0" />
+                      <span>App Settings (Default Paint Rates)</span>
+                    </button>
+                  )}
+
                   <div className="my-1 border-t border-[var(--border)]" />
 
                   <button
@@ -1871,9 +1908,9 @@ export const JobModal: React.FC<JobModalProps> = ({
                   testId="paint-gal-rate-top"
                   isCustom={manualPaintPrice}
                   autoHint={`$${paintPricePerGal}/gal`}
-                  resetTitle={`Reset gallon rate to $${getDefaultPaintPricePerGal(jobType)}/gal`}
+                  resetTitle={`Reset gallon rate to $${activeDefaultGalRate}/gal`}
                   onReset={() => {
-                    setPaintPricePerGal(getDefaultPaintPricePerGal(jobType));
+                    setPaintPricePerGal(activeDefaultGalRate);
                     setManualPaintPrice(false);
                   }}
                 />
@@ -1892,8 +1929,8 @@ export const JobModal: React.FC<JobModalProps> = ({
                 >
                   <Home className="w-4 h-4 shrink-0" />
                   <span>Interior</span>
-                  <span className="text-[10.5px] opacity-80 font-bold">
-                    (${INTERIOR_DEFAULT_GAL_RATE}/gal)
+                  <span className="text-[10.5px] opacity-80 font-bold tabular-nums">
+                    (${configuredInteriorGalRate}/gal)
                   </span>
                 </button>
                 <button
@@ -1909,8 +1946,8 @@ export const JobModal: React.FC<JobModalProps> = ({
                 >
                   <Sun className="w-4 h-4 shrink-0" />
                   <span>Exterior</span>
-                  <span className="text-[10.5px] opacity-85 font-bold">
-                    (${EXTERIOR_DEFAULT_GAL_RATE}/gal)
+                  <span className="text-[10.5px] opacity-85 font-bold tabular-nums">
+                    (${configuredExteriorGalRate}/gal)
                   </span>
                 </button>
               </div>
@@ -3425,7 +3462,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Rate ($/gal) — Standard $75/gal Default, Editable */}
+                  {/* Rate ($/gal) — Mode-Aware Default (Interior $70 / Exterior $75, Editable in Settings) */}
                   <div className="bg-[var(--bg)] rounded-xl p-2 border border-[var(--editor-muted-card-border)] space-y-1">
                     <div className="flex items-center justify-between gap-1">
                       <label
@@ -3437,9 +3474,9 @@ export const JobModal: React.FC<JobModalProps> = ({
                       <AutoCustomTag
                         testId="paint-gal-rate"
                         isCustom={manualPaintPrice}
-                        resetTitle={`Reset to standard $${DEFAULT_PAINT_PRICE_PER_GAL}/gal`}
+                        resetTitle={`Reset to ${jobType === 'EXTERIOR' ? 'exterior' : 'interior'} default ($${activeDefaultGalRate}/gal)`}
                         onReset={() => {
-                          setPaintPricePerGal(getDefaultPaintPricePerGal(jobType));
+                          setPaintPricePerGal(activeDefaultGalRate);
                           setManualPaintPrice(false);
                         }}
                       />
@@ -3455,7 +3492,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                         onChange={(e) => {
                           const nextVal = parseFloat(e.target.value) || 0;
                           setPaintPricePerGal(nextVal);
-                          setManualPaintPrice(nextVal !== getDefaultPaintPricePerGal(jobType));
+                          setManualPaintPrice(nextVal !== activeDefaultGalRate);
                         }}
                         className="w-full min-h-[30px] bg-[var(--surface)] border border-[var(--border)] rounded-md px-2 py-0.5 text-xs font-black text-[var(--text)] outline-none tabular-nums"
                       />

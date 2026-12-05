@@ -27,8 +27,36 @@ export const DEFAULT_SYSTEM_CONSTANTS: SystemConstants = {
   spreadRate: 350,
   repairRate: 75,
   irsRate: 0.67,
-  paintCostPerGal: 75,
+  paintCostPerGal: 70,
+  interiorPaintRate: 70,
+  exteriorPaintRate: 75,
 };
+
+export function normalizeSystemConstants(
+  raw?: Partial<SystemConstants> | null
+): SystemConstants {
+  const interiorRaw = Number(raw?.interiorPaintRate);
+  const exteriorRaw = Number(raw?.exteriorPaintRate);
+  const interiorPaintRate =
+    Number.isFinite(interiorRaw) && interiorRaw > 0
+      ? Math.round(interiorRaw * 100) / 100
+      : DEFAULT_SYSTEM_CONSTANTS.interiorPaintRate!;
+  const exteriorPaintRate =
+    Number.isFinite(exteriorRaw) && exteriorRaw > 0
+      ? Math.round(exteriorRaw * 100) / 100
+      : DEFAULT_SYSTEM_CONSTANTS.exteriorPaintRate!;
+  const spreadRaw = Number(raw?.spreadRate);
+  const repairRaw = Number(raw?.repairRate);
+  const irsRaw = Number(raw?.irsRate);
+  return {
+    spreadRate: Number.isFinite(spreadRaw) && spreadRaw > 0 ? spreadRaw : DEFAULT_SYSTEM_CONSTANTS.spreadRate,
+    repairRate: Number.isFinite(repairRaw) && repairRaw > 0 ? repairRaw : DEFAULT_SYSTEM_CONSTANTS.repairRate,
+    irsRate: Number.isFinite(irsRaw) && irsRaw > 0 ? irsRaw : DEFAULT_SYSTEM_CONSTANTS.irsRate,
+    paintCostPerGal: interiorPaintRate,
+    interiorPaintRate,
+    exteriorPaintRate,
+  };
+}
 
 const DEMO_PURGE_FLAG_KEY = 'KMaster_DemoPurge_v1';
 const LEGACY_DEMO_IDS = new Set<number>([1710000001, 1710000002, 1710000003]);
@@ -345,6 +373,8 @@ export interface FullBackupSettingsSection {
   repairRate: number;
   irsRate: number;
   paintCostPerGal: number;
+  interiorPaintRate?: number;
+  exteriorPaintRate?: number;
   baseTheme: 'dark' | 'oled' | 'light';
   accent1: string;
   accent2: string;
@@ -414,6 +444,7 @@ export async function buildFullBackupPayload(
   state: WorkspaceStateSnapshot
 ): Promise<FullBackupPayload> {
   const rawStorage = await readRemainingAppStorage();
+  const normConstants = normalizeSystemConstants(state.constants);
 
   return {
     version: '2.0',
@@ -421,10 +452,12 @@ export async function buildFullBackupPayload(
     exportedAt: new Date().toISOString(),
     customers: state.customers || [],
     settings: {
-      spreadRate: state.constants?.spreadRate ?? DEFAULT_SYSTEM_CONSTANTS.spreadRate,
-      repairRate: state.constants?.repairRate ?? DEFAULT_SYSTEM_CONSTANTS.repairRate,
-      irsRate: state.constants?.irsRate ?? DEFAULT_SYSTEM_CONSTANTS.irsRate,
-      paintCostPerGal: state.constants?.paintCostPerGal ?? DEFAULT_SYSTEM_CONSTANTS.paintCostPerGal,
+      spreadRate: normConstants.spreadRate,
+      repairRate: normConstants.repairRate,
+      irsRate: normConstants.irsRate,
+      paintCostPerGal: normConstants.paintCostPerGal,
+      interiorPaintRate: normConstants.interiorPaintRate,
+      exteriorPaintRate: normConstants.exteriorPaintRate,
       baseTheme: state.baseTheme || 'dark',
       accent1: state.accent1 || '#bf5af2',
       accent2: state.accent2 || '#0a84ff',
@@ -461,7 +494,12 @@ const looksLikeRatesObject = (obj: any): boolean =>
   Boolean(
     obj &&
       typeof obj === 'object' &&
-      ('spreadRate' in obj || 'repairRate' in obj || 'irsRate' in obj || 'paintCostPerGal' in obj)
+      ('spreadRate' in obj ||
+        'repairRate' in obj ||
+        'irsRate' in obj ||
+        'paintCostPerGal' in obj ||
+        'interiorPaintRate' in obj ||
+        'exteriorPaintRate' in obj)
   );
 
 /**
@@ -528,12 +566,7 @@ export function parseBackupJson(parsed: unknown): NormalizedRestorePayload | nul
       : null;
 
   if (cObj) {
-    result.constants = {
-      spreadRate: Number(cObj.spreadRate) || DEFAULT_SYSTEM_CONSTANTS.spreadRate,
-      repairRate: Number(cObj.repairRate) || DEFAULT_SYSTEM_CONSTANTS.repairRate,
-      irsRate: Number(cObj.irsRate) || DEFAULT_SYSTEM_CONSTANTS.irsRate,
-      paintCostPerGal: Number(cObj.paintCostPerGal) || DEFAULT_SYSTEM_CONSTANTS.paintCostPerGal,
-    };
+    result.constants = normalizeSystemConstants(cObj);
   }
 
   // Secondary datasets (can live inside `settings` in full-v2 OR at top-level in legacy backups)

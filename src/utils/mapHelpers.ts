@@ -219,7 +219,7 @@ export function computeJobFinancials(
       : Math.round(dVal);
   const finalLabor = Math.max(0, laborOnly - dAmt);
 
-  const perGalPrice = resolveEffectivePaintPricePerGal(job);
+  const perGalPrice = resolveEffectivePaintPricePerGal(job, constants);
   let matCost = 0;
   if (!job.matsIncluded) {
     if (job.manualCoatingsOverride && job.matVal !== undefined) {

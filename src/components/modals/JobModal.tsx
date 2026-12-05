@@ -1135,6 +1135,23 @@ export const JobModal: React.FC<JobModalProps> = ({
     });
   };
 
+  const handleConvertRepairToFlat = (index: number) => {
+    setRepairs((prev) => {
+      const updated = [...prev];
+      const current = updated[index];
+      if (!current) return prev;
+      const currentTotal = computeRepairLineTotal(current, repairRate);
+      updated[index] = {
+        ...current,
+        cost: currentTotal,
+        isFlatPrice: true,
+        manualCost: true,
+        h: 0,
+      };
+      return updated;
+    });
+  };
+
   const handleResetRepairRate = () => {
     setRepairRate(savedDefaultRepairRate);
   };
@@ -3178,7 +3195,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                           </div>
                         </div>
 
-                        <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--text-muted)] pt-0.5 border-t border-[var(--border)]/50">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-[var(--text-muted)] pt-1 border-t border-[var(--border)]/50">
                           <span className="tabular-nums">
                             {isFlatPrice
                               ? 'Flat-rate repair'
@@ -3186,9 +3203,21 @@ export const JobModal: React.FC<JobModalProps> = ({
                                   repMats > 0 ? ` + $${Math.round(repMats)} mats` : ''
                                 } = $${lineTotal}`}
                           </span>
-                          <span className="font-bold text-[var(--text)] tabular-nums shrink-0">
-                            ${lineTotal.toLocaleString()}
-                          </span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {!isFlatPrice && (
+                              <button
+                                type="button"
+                                data-convert-repair-flat={idx}
+                                onClick={() => handleConvertRepairToFlat(idx)}
+                                className="min-h-[26px] px-2 py-0.5 rounded-md bg-amber-500/12 hover:bg-amber-500/22 border border-amber-400/40 text-amber-300 text-[9.5px] font-extrabold cursor-pointer active:scale-95 transition-all whitespace-nowrap"
+                              >
+                                Switch to Flat Price (Hide Hours)
+                              </button>
+                            )}
+                            <span className="font-bold text-[var(--text)] tabular-nums">
+                              ${lineTotal.toLocaleString()}
+                            </span>
+                          </div>
                         </div>
                       </div>
                     );

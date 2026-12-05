@@ -929,6 +929,7 @@ export function deepCloneDocumentSnapshot(
     paintPricePerGal: snap.paintPricePerGal,
     manualPaintPrice: snap.manualPaintPrice,
   });
+  const effectiveRepairRate = Number(snap.repairRate) || 75;
   return {
     jobType,
     showLaborTotal: snap.showLaborTotal ?? true,
@@ -941,7 +942,7 @@ export function deepCloneDocumentSnapshot(
     paintPricePerGal: effectiveGalRate,
     manualPaintPrice: Boolean(snap.manualPaintPrice),
     manualCoatingsOverride: Boolean(snap.manualCoatingsOverride),
-    repairRate: Number(snap.repairRate) || 75,
+    repairRate: effectiveRepairRate,
     disc: Number(snap.disc) || 0,
     discType: snap.discType || 'PCT',
     discLabel: snap.discLabel || '',
@@ -954,7 +955,9 @@ export function deepCloneDocumentSnapshot(
     prepScope: snap.prepScope || '',
     scope: snap.scope || '',
     rooms: Array.isArray(snap.rooms) ? snap.rooms.map(deepCloneRoomArea) : [],
-    repairs: Array.isArray(snap.repairs) ? snap.repairs.map((rep) => ({ ...rep })) : [],
+    repairs: Array.isArray(snap.repairs)
+      ? snap.repairs.map((rep) => normalizeRepairItem(rep, effectiveRepairRate))
+      : [],
     updatedAt: snap.updatedAt,
   };
 }
@@ -1062,8 +1065,46 @@ export function normalizeLegacyJob(job: JobProject): JobProject {
   };
 }
 
+/**
+ * Detects legacy back-calculated decimal hours (e.g., 1.33, 13.83, or > 2 decimal places)
+ * that are not clean quarter-hour increments (0.25, 0.5, 0.75, or whole numbers).
+ */
+export function isLegacyBackCalculatedHours(hours: unknown): boolean {
+  const h = parseFloat(String(hours));
+  if (!Number.isFinite(h) || h <= 0) return false;
+  const scaledQuarter = h * 4;
+  return Math.abs(scaledQuarter - Math.round(scaledQuarter)) > 0.001;
+}
+
+/**
+ * Returns true when a repair item should be treated as Flat-Priced:
+ * - Explicitly flagged `isFlatPrice: true` or legacy `manualCost: true`, OR
+ * - Legacy saved item (no explicit `isFlatPrice: false`) whose hours are non-quarter-hour
+ *   back-calculated decimals such as `1.33` or `13.83`.
+ */
 export function isRepairFlatPriced(rep: RepairItem): boolean {
-  return Boolean(rep.isFlatPrice || rep.manualCost);
+  if (rep.isFlatPrice === true || rep.manualCost === true) return true;
+  if (rep.isFlatPrice === false) return false;
+  return isLegacyBackCalculatedHours(rep.h);
+}
+
+/**
+ * Normalizes a repair item loaded from storage/Firebase so legacy flat or back-calculated
+ * repairs cleanly carry `isFlatPrice: true`, their exact rounded `cost`, and `h: 0`.
+ */
+export function normalizeRepairItem(rep: RepairItem, repairRate: number): RepairItem {
+  const cloned: RepairItem = { ...rep };
+  if (isRepairFlatPriced(cloned)) {
+    const resolvedCost = computeRepairLineTotal(cloned, repairRate);
+    return {
+      ...cloned,
+      cost: resolvedCost,
+      isFlatPrice: true,
+      manualCost: true,
+      h: 0,
+    };
+  }
+  return cloned;
 }
 
 export function computeRepairLineAutoTotal(rep: RepairItem, repairRate: number): number {

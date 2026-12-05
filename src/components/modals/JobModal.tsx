@@ -219,12 +219,22 @@ const AutoCustomTag: React.FC<AutoCustomTagProps> = ({
   );
 };
 
+const EditorZoneHeader: React.FC<{ id: string; label: string }> = ({ id, label }) => (
+  <div data-zone-header={id} className="flex items-center gap-2.5 px-0.5">
+    <span className="text-[10px] font-black uppercase tracking-[0.14em] text-[var(--text-muted)] shrink-0">
+      {label}
+    </span>
+    <span className="h-px flex-1 bg-[var(--editor-muted-card-border)]" aria-hidden="true" />
+  </div>
+);
+
 interface AccordionDrawerProps {
   id: string;
   title: string;
   subtitle?: string;
   badge?: string;
   icon: React.ReactNode;
+  variant?: 'muted' | 'sky';
   isOpen: boolean;
   onToggle: () => void;
   children: React.ReactNode;
@@ -236,65 +246,96 @@ const AccordionDrawer: React.FC<AccordionDrawerProps> = ({
   subtitle,
   badge,
   icon,
+  variant = 'muted',
   isOpen,
   onToggle,
   children,
-}) => (
-  <section
-    data-accordion-id={id}
-    data-accordion-open={isOpen ? 'true' : 'false'}
-    className="bg-[var(--surface-subtle)]/75 border border-[var(--border)] rounded-2xl overflow-hidden transition-colors"
-  >
-    <button
-      type="button"
-      id={`accordion-trigger-${id}`}
-      aria-expanded={isOpen}
-      aria-controls={`accordion-panel-${id}`}
-      onClick={onToggle}
-      className="w-full min-h-[52px] px-3.5 py-3 flex items-center justify-between gap-2.5 text-left hover:bg-[var(--border)]/30 active:bg-[var(--border)]/45 transition-colors cursor-pointer"
+}) => {
+  const isSky = variant === 'sky';
+  return (
+    <section
+      data-accordion-id={id}
+      data-accordion-open={isOpen ? 'true' : 'false'}
+      data-accordion-variant={variant}
+      className={
+        isSky
+          ? 'bg-[var(--editor-muted-card-bg)] border border-[var(--editor-muted-card-border)] border-l-4 border-l-[#38BDF8] rounded-2xl overflow-hidden transition-colors'
+          : 'bg-[var(--editor-muted-card-bg)] border border-[var(--editor-muted-card-border)] rounded-2xl overflow-hidden transition-colors'
+      }
     >
-      <div className="flex items-center gap-2.5 min-w-0 flex-1">
-        <span className="w-8 h-8 rounded-lg bg-[var(--bg)] border border-[var(--border)] text-[var(--accent)] flex items-center justify-center shrink-0">
-          {icon}
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="text-xs sm:text-[13px] font-extrabold text-[var(--text)] leading-snug truncate">
-            {title}
-          </div>
-          {subtitle && !isOpen && (
-            <div className="text-[10.5px] text-[var(--text-muted)] truncate mt-0.5">
-              {subtitle}
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="flex items-center gap-2 shrink-0">
-        {badge && (
-          <span className="max-w-[168px] sm:max-w-[240px] truncate text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]">
-            {badge}
-          </span>
-        )}
-        <ChevronDown
-          className={`w-4 h-4 text-[var(--text-muted)] transition-transform duration-200 ${
-            isOpen ? 'rotate-180 text-[var(--accent)]' : ''
-          }`}
-        />
-      </div>
-    </button>
-
-    {isOpen && (
-      <div
-        id={`accordion-panel-${id}`}
-        role="region"
-        aria-labelledby={`accordion-trigger-${id}`}
-        className="px-3.5 pb-4 pt-3 border-t border-[var(--border)] space-y-3.5 bg-[var(--surface)]/55"
+      <button
+        type="button"
+        id={`accordion-trigger-${id}`}
+        aria-expanded={isOpen}
+        aria-controls={`accordion-panel-${id}`}
+        onClick={onToggle}
+        className={`w-full min-h-[54px] px-3.5 py-3 flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer ${
+          isSky
+            ? 'bg-[#38BDF8]/[0.07] hover:bg-[#38BDF8]/[0.12] active:bg-[#38BDF8]/[0.16]'
+            : 'hover:bg-white/[0.03] active:bg-white/[0.06]'
+        }`}
       >
-        {children}
-      </div>
-    )}
-  </section>
-);
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <span
+            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+              isSky
+                ? 'bg-[#38BDF8]/15 border border-[#38BDF8]/35 text-[#38BDF8]'
+                : 'bg-[var(--bg)]/80 border border-[var(--editor-muted-card-border)] text-[var(--text-muted)]'
+            }`}
+          >
+            {icon}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div
+              className={`text-xs sm:text-[13px] font-extrabold leading-snug truncate ${
+                isSky ? 'text-[#38BDF8]' : 'text-[var(--text)]'
+              }`}
+            >
+              {title}
+            </div>
+            {subtitle && !isOpen && (
+              <div className="text-[10.5px] text-[var(--text-muted)] truncate mt-0.5">
+                {subtitle}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {badge && (
+            <span
+              className={`max-w-[168px] sm:max-w-[240px] truncate text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums ${
+                isSky
+                  ? 'bg-[#38BDF8]/15 text-[#38BDF8] border border-[#38BDF8]/35'
+                  : 'bg-white/[0.06] text-[var(--text)] border border-[var(--editor-muted-card-border)]'
+              }`}
+            >
+              {badge}
+            </span>
+          )}
+          <ChevronDown
+            className={`w-4 h-4 text-[var(--text-muted)] transition-transform duration-200 ${
+              isOpen ? (isSky ? 'rotate-180 text-[#38BDF8]' : 'rotate-180 text-[var(--text)]') : ''
+            }`}
+          />
+        </div>
+      </button>
+
+      {isOpen && (
+        <div
+          id={`accordion-panel-${id}`}
+          role="region"
+          aria-labelledby={`accordion-trigger-${id}`}
+          className={`px-3.5 pb-4 pt-3 space-y-3.5 bg-[var(--surface)]/55 ${
+            isSky ? 'border-t border-[#38BDF8]/20' : 'border-t border-[var(--editor-muted-card-border)]'
+          }`}
+        >
+          {children}
+        </div>
+      )}
+    </section>
+  );
+};
 
 export const JobModal: React.FC<JobModalProps> = ({
   customer,
@@ -1811,72 +1852,76 @@ export const JobModal: React.FC<JobModalProps> = ({
         </header>
 
         {/* ZONE 2: Scrollable Form Body */}
-        <div className="flex-1 overflow-y-auto overscroll-contain px-3.5 sm:px-5 py-4 space-y-4">
-          {/* TOP-LEVEL INTERIOR / EXTERIOR MODE SWITCH */}
-          <section
-            data-core-section="job-type-switch"
-            data-job-type-switch="true"
-            className="bg-[var(--surface-subtle)]/65 border border-[var(--border)] rounded-2xl p-2.5 space-y-2"
-          >
-            <div className="flex items-center justify-between px-1">
-              <span className="text-[10px] font-black uppercase tracking-wider text-[var(--text-muted)]">
-                Project Mode &amp; Default Paint Rate
-              </span>
-              <AutoCustomTag
-                testId="paint-gal-rate-top"
-                isCustom={manualPaintPrice}
-                autoHint={`$${paintPricePerGal}/gal`}
-                resetTitle={`Reset gallon rate to $${getDefaultPaintPricePerGal(jobType)}/gal`}
-                onReset={() => {
-                  setPaintPricePerGal(getDefaultPaintPricePerGal(jobType));
-                  setManualPaintPrice(false);
-                }}
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[var(--bg)] border border-[var(--border)]">
-              <button
-                type="button"
-                data-job-type-btn="INTERIOR"
-                aria-pressed={jobType === 'INTERIOR'}
-                onClick={() => handleSwitchJobType('INTERIOR')}
-                className={`min-h-[42px] px-3 py-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                  jobType === 'INTERIOR'
-                    ? 'bg-[var(--accent)] text-[#111111] shadow-xs'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                }`}
-              >
-                <Home className="w-4 h-4 shrink-0" />
-                <span>Interior</span>
-                <span className="text-[10.5px] opacity-80 font-bold">
-                  (${INTERIOR_DEFAULT_GAL_RATE}/gal)
-                </span>
-              </button>
-              <button
-                type="button"
-                data-job-type-btn="EXTERIOR"
-                aria-pressed={jobType === 'EXTERIOR'}
-                onClick={() => handleSwitchJobType('EXTERIOR')}
-                className={`min-h-[42px] px-3 py-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                  jobType === 'EXTERIOR'
-                    ? 'bg-[#0a84ff] text-white shadow-xs'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                }`}
-              >
-                <Sun className="w-4 h-4 shrink-0" />
-                <span>Exterior</span>
-                <span className="text-[10.5px] opacity-85 font-bold">
-                  (${EXTERIOR_DEFAULT_GAL_RATE}/gal)
-                </span>
-              </button>
-            </div>
-          </section>
+        <div className="flex-1 overflow-y-auto overscroll-contain px-3.5 sm:px-5 py-4 space-y-6">
+          {/* VISUAL ZONE 1: JOB SETUP */}
+          <div data-editor-zone="job-setup" className="space-y-2.5">
+            <EditorZoneHeader id="job-setup" label="Job Setup" />
 
-          {/* FINAL BILL MODE PANEL: 50% Deposit Received, Balance Due, Change Orders & Extra Materials */}
-          {activeDocMode === 'FINAL_BILL' && (
+            {/* TOP-LEVEL INTERIOR / EXTERIOR MODE SWITCH */}
             <section
-              data-final-bill-panel="true"
-              className="bg-emerald-500/10 border border-emerald-500/35 rounded-2xl p-3.5 space-y-3"
+              data-core-section="job-type-switch"
+              data-job-type-switch="true"
+              className="bg-[var(--editor-muted-card-bg)] border border-[var(--editor-muted-card-border)] rounded-2xl p-2.5 space-y-2"
             >
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[10px] font-black uppercase tracking-wider text-[var(--text-muted)]">
+                  Project Mode &amp; Default Paint Rate
+                </span>
+                <AutoCustomTag
+                  testId="paint-gal-rate-top"
+                  isCustom={manualPaintPrice}
+                  autoHint={`$${paintPricePerGal}/gal`}
+                  resetTitle={`Reset gallon rate to $${getDefaultPaintPricePerGal(jobType)}/gal`}
+                  onReset={() => {
+                    setPaintPricePerGal(getDefaultPaintPricePerGal(jobType));
+                    setManualPaintPrice(false);
+                  }}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[var(--bg)] border border-[var(--editor-muted-card-border)]">
+                <button
+                  type="button"
+                  data-job-type-btn="INTERIOR"
+                  aria-pressed={jobType === 'INTERIOR'}
+                  onClick={() => handleSwitchJobType('INTERIOR')}
+                  className={`min-h-[42px] px-3 py-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                    jobType === 'INTERIOR'
+                      ? 'bg-[var(--accent)] text-[#111111] shadow-xs'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  <Home className="w-4 h-4 shrink-0" />
+                  <span>Interior</span>
+                  <span className="text-[10.5px] opacity-80 font-bold">
+                    (${INTERIOR_DEFAULT_GAL_RATE}/gal)
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  data-job-type-btn="EXTERIOR"
+                  aria-pressed={jobType === 'EXTERIOR'}
+                  onClick={() => handleSwitchJobType('EXTERIOR')}
+                  className={`min-h-[42px] px-3 py-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                    jobType === 'EXTERIOR'
+                      ? 'bg-[#0a84ff] text-white shadow-xs'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  <Sun className="w-4 h-4 shrink-0" />
+                  <span>Exterior</span>
+                  <span className="text-[10.5px] opacity-85 font-bold">
+                    (${EXTERIOR_DEFAULT_GAL_RATE}/gal)
+                  </span>
+                </button>
+              </div>
+            </section>
+
+            {/* FINAL BILL MODE PANEL: 50% Deposit Received, Balance Due, Change Orders & Extra Materials */}
+            {activeDocMode === 'FINAL_BILL' && (
+              <section
+                data-final-bill-panel="true"
+                className="bg-emerald-500/10 border border-emerald-500/35 border-l-4 border-l-[#34D399] rounded-2xl p-3.5 space-y-3"
+              >
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-1.5">
                   <Receipt className="w-4 h-4 text-[#30d158] shrink-0" />
@@ -2046,25 +2091,25 @@ export const JobModal: React.FC<JobModalProps> = ({
           {/* COLLAPSIBLE BAR: Customer & Job Details (Phone, Email, Address, Status & Scheduled Date) */}
           <section
             data-core-section="customer-job-details"
-            className="bg-[var(--surface-subtle)]/65 border border-[var(--border)] rounded-2xl overflow-hidden"
+            className="bg-[var(--editor-muted-card-bg)] border border-[var(--editor-muted-card-border)] rounded-2xl overflow-hidden"
           >
             <button
               type="button"
               data-customer-details-toggle="true"
               aria-expanded={customerDetailsOpen}
               onClick={() => setCustomerDetailsOpen((prev) => !prev)}
-              className="w-full px-3.5 py-3 flex items-center justify-between gap-2.5 text-left hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer"
+              className="w-full px-3.5 py-3 flex items-center justify-between gap-2.5 text-left hover:bg-white/[0.03] active:bg-white/[0.06] transition-colors cursor-pointer"
             >
               <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                <span className="w-8 h-8 rounded-xl bg-[var(--bg)] border border-[var(--border)] text-[var(--accent)] flex items-center justify-center shrink-0">
+                <span className="w-8 h-8 rounded-xl bg-[var(--bg)]/80 border border-[var(--editor-muted-card-border)] text-[var(--text-muted)] flex items-center justify-center shrink-0">
                   <User className="w-4 h-4" />
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[11px] font-black uppercase tracking-wider text-[var(--accent)]">
+                    <span className="text-xs sm:text-[13px] font-extrabold text-[var(--text)]">
                       Customer &amp; Job Details
                     </span>
-                    <span className="text-[9.5px] font-extrabold uppercase px-1.5 py-0.5 rounded-md bg-[var(--bg)] border border-[var(--border)] text-[var(--text-muted)]">
+                    <span className="text-[9.5px] font-extrabold uppercase px-1.5 py-0.5 rounded-md bg-[var(--bg)]/80 border border-[var(--editor-muted-card-border)] text-[var(--text-muted)]">
                       {status}
                     </span>
                   </div>
@@ -2087,7 +2132,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                 </span>
                 <ChevronDown
                   className={`w-4 h-4 text-[var(--text-muted)] transition-transform duration-200 ${
-                    customerDetailsOpen ? 'rotate-180 text-[var(--accent)]' : ''
+                    customerDetailsOpen ? 'rotate-180 text-[var(--text)]' : ''
                   }`}
                 />
               </div>
@@ -2096,7 +2141,7 @@ export const JobModal: React.FC<JobModalProps> = ({
             {customerDetailsOpen && (
               <div
                 data-customer-details-body="true"
-                className="px-3.5 pb-3.5 pt-2.5 border-t border-[var(--border)]/70 space-y-3"
+                className="px-3.5 pb-3.5 pt-2.5 border-t border-[var(--editor-muted-card-border)] space-y-3"
               >
                 {customers.length > 0 && (
                   <div>
@@ -2348,18 +2393,30 @@ export const JobModal: React.FC<JobModalProps> = ({
               </div>
             )}
           </section>
+          </div>
+
+          {/* VISUAL ZONE 2: SCOPE OF WORK */}
+          <div data-editor-zone="scope-of-work" className="space-y-3">
+            <EditorZoneHeader id="scope-of-work" label="Scope of Work" />
 
           {/* ESSENTIAL SECTION 3: Room / Line-Item Builder + Quick-Add Preset Pills (Interior & Exterior) */}
           <section
             data-core-section="room-builder"
-            className="bg-[var(--surface-subtle)]/65 border border-[var(--border)] rounded-2xl p-3.5 space-y-3"
+            className="bg-[var(--editor-muted-card-bg)] border border-[var(--editor-muted-card-border)] border-l-4 border-l-[#FACC15] rounded-2xl overflow-hidden"
           >
-            <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="px-3.5 py-2.5 bg-[#FACC15]/[0.07] border-b border-[#FACC15]/20 flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2">
-                <h3 className="text-[11px] font-black uppercase tracking-wider text-[var(--accent)]">
+                <span className="w-7 h-7 rounded-lg bg-[#FACC15]/15 border border-[#FACC15]/35 text-[#FACC15] flex items-center justify-center shrink-0">
+                  {jobType === 'EXTERIOR' ? (
+                    <Sun className="w-3.5 h-3.5" />
+                  ) : (
+                    <Home className="w-3.5 h-3.5" />
+                  )}
+                </span>
+                <h3 className="text-xs font-black uppercase tracking-wider text-[#FACC15]">
                   Rooms &amp; Line Items
                 </h3>
-                <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] tabular-nums">
+                <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[#FACC15]/15 border border-[#FACC15]/35 text-[#FACC15] tabular-nums">
                   {rooms.length}
                 </span>
               </div>
@@ -2370,7 +2427,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                   {totalPaintGals > 0 && (
                     <>
                       {totalSqft > 0 && <span>•</span>}
-                      <span className="text-[var(--accent)]">
+                      <span className="text-[#34D399]">
                         {totalPaintGals} Full {totalPaintGals === 1 ? 'Gal' : 'Gals'}
                       </span>
                     </>
@@ -2378,8 +2435,8 @@ export const JobModal: React.FC<JobModalProps> = ({
                   {laborSubtotal > 0 && (
                     <>
                       <span>•</span>
-                      <span className="text-[var(--text)]">
-                        Labor ${laborSubtotal.toLocaleString()}
+                      <span className="text-[#FACC15] font-extrabold">
+                        ${laborSubtotal.toLocaleString()}
                       </span>
                     </>
                   )}
@@ -2387,6 +2444,7 @@ export const JobModal: React.FC<JobModalProps> = ({
               )}
             </div>
 
+            <div className="p-3.5 space-y-3">
             {/* Quick-Add Room / Scope Preset Pills (Mode-Aware: Interior & Exterior Support) */}
             <div
               data-room-presets="true"
@@ -2398,7 +2456,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                   type="button"
                   data-room-preset={preset.title}
                   onClick={() => handleAddRoom(preset.title)}
-                  className="shrink-0 min-h-[34px] px-3 py-1.5 rounded-full bg-[var(--bg)] hover:bg-[var(--accent-soft)] border border-[var(--border)] hover:border-[var(--accent)] text-[11px] font-extrabold text-[var(--text)] hover:text-[var(--accent)] cursor-pointer active:scale-95 transition-all whitespace-nowrap"
+                  className="shrink-0 min-h-[34px] px-3 py-1.5 rounded-full bg-[var(--bg)] hover:bg-[#FACC15]/15 border border-[var(--editor-muted-card-border)] hover:border-[#FACC15]/60 text-[11px] font-extrabold text-[var(--text)] hover:text-[#FACC15] cursor-pointer active:scale-95 transition-all whitespace-nowrap"
                 >
                   {preset.label}
                 </button>
@@ -2409,7 +2467,7 @@ export const JobModal: React.FC<JobModalProps> = ({
             {rooms.length === 0 ? (
               <div
                 data-empty-rooms="true"
-                className="bg-[var(--bg)] border border-dashed border-[var(--border)] rounded-xl p-4 text-center space-y-1"
+                className="bg-[var(--bg)]/80 border border-dashed border-[var(--editor-muted-card-border)] rounded-xl p-4 text-center space-y-1"
               >
                 <p className="text-xs font-bold text-[var(--text)]">No rooms or surfaces added yet</p>
                 <p className="text-[11px] text-[var(--text-muted)]">
@@ -2417,7 +2475,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                 </p>
               </div>
             ) : (
-              <div className="space-y-2.5">
+              <div className="space-y-2">
                 {rooms.map((room, idx) => {
                   const roomSqft = computeRoomSqft(room);
                   const roomCoats: 1 | 2 = room.coats === 1 ? 1 : 2;
@@ -2446,8 +2504,10 @@ export const JobModal: React.FC<JobModalProps> = ({
                       key={idx}
                       data-room-card={idx}
                       data-room-expanded={isRoomOpen ? 'true' : 'false'}
-                      className={`bg-[var(--bg)] border rounded-xl overflow-hidden transition-colors ${
-                        isRoomOpen ? 'border-[var(--accent-border)]' : 'border-[var(--border)]'
+                      className={`bg-[var(--editor-room-card-bg)] border rounded-xl overflow-hidden transition-colors shadow-xs ${
+                        isRoomOpen
+                          ? 'border-[#FACC15]/60'
+                          : 'border-[var(--editor-room-card-border)] hover:border-[#FACC15]/40'
                       }`}
                     >
                       {/* Collapsible Room Summary Header */}
@@ -2457,42 +2517,44 @@ export const JobModal: React.FC<JobModalProps> = ({
                           data-room-card-header={idx}
                           aria-expanded={isRoomOpen}
                           onClick={() => toggleRoomCard(idx)}
-                          className="flex-1 min-w-0 min-h-[50px] px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--surface-subtle)]/60 transition-colors cursor-pointer"
+                          className="flex-1 min-w-0 min-h-[54px] px-3 py-2.5 flex items-center justify-between gap-2.5 text-left hover:bg-white/[0.03] transition-colors cursor-pointer"
                         >
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span
-                                data-room-summary-title={idx}
-                                className="text-xs sm:text-[13px] font-extrabold text-[var(--text)] truncate"
-                              >
-                                {displayTitle}
-                              </span>
-                              <span
-                                data-room-summary-meta={idx}
-                                className="text-[11px] font-bold text-[var(--text-muted)] tabular-nums whitespace-nowrap"
-                              >
-                                — <span className="text-[var(--accent)] font-black">${roomPriceRounded.toLocaleString()}</span> • {galSummaryLabel}
-                              </span>
+                            <span
+                              data-room-summary-title={idx}
+                              className="block text-xs sm:text-[13px] font-extrabold text-[var(--text)] leading-snug truncate"
+                            >
+                              {displayTitle}
+                            </span>
+                            <div
+                              data-room-summary-meta={idx}
+                              className="text-[10.5px] font-semibold text-[var(--text-muted)] tabular-nums truncate mt-0.5"
+                            >
+                              {[
+                                galSummaryLabel,
+                                !isRoomOpen && roomSqft > 0
+                                  ? `${roomSqft} sq ft (${roomCoats === 1 ? '1 Coat' : '2 Coats'})`
+                                  : '',
+                                !isRoomOpen ? paintTagParts.join(' • ') : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' • ')}
                             </div>
-                            {!isRoomOpen && (paintTagParts.length > 0 || roomSqft > 0) && (
-                              <div className="text-[10px] text-[var(--text-muted)] truncate mt-0.5">
-                                {[
-                                  roomSqft > 0
-                                    ? `${roomSqft} sq ft (${roomCoats === 1 ? '1 Coat' : '2 Coats'})`
-                                    : '',
-                                  paintTagParts.join(' • '),
-                                ]
-                                  .filter(Boolean)
-                                  .join('  •  ')}
-                              </div>
-                            )}
                           </div>
 
-                          <ChevronDown
-                            className={`w-4 h-4 text-[var(--text-muted)] shrink-0 transition-transform duration-200 ${
-                              isRoomOpen ? 'rotate-180 text-[var(--accent)]' : ''
-                            }`}
-                          />
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span
+                              data-room-summary-price={idx}
+                              className="min-w-[68px] text-right px-2.5 py-1 rounded-lg bg-[#FACC15]/14 border border-[#FACC15]/35 text-[#FACC15] text-xs sm:text-[13px] font-black tabular-nums leading-none whitespace-nowrap"
+                            >
+                              ${roomPriceRounded.toLocaleString()}
+                            </span>
+                            <ChevronDown
+                              className={`w-4 h-4 text-[var(--text-muted)] shrink-0 transition-transform duration-200 ${
+                                isRoomOpen ? 'rotate-180 text-[#FACC15]' : ''
+                              }`}
+                            />
+                          </div>
                         </button>
 
                         <button
@@ -2510,7 +2572,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                       {isRoomOpen && (
                         <div
                           data-room-card-body={idx}
-                          className="px-3 pb-3.5 pt-2.5 border-t border-[var(--border)] space-y-3"
+                          className="px-3 pb-3.5 pt-2.5 border-t border-[var(--editor-room-card-border)] space-y-3"
                         >
                           {/* (a) Top Row: Primary Pricing — Flat or Auto (No Sq Ft Required) */}
                           <div className="space-y-2.5">
@@ -2968,32 +3030,32 @@ export const JobModal: React.FC<JobModalProps> = ({
               type="button"
               data-add-blank-room-btn="true"
               onClick={() => handleAddRoom('')}
-              className="w-full min-h-[44px] py-2.5 bg-[var(--bg)] hover:bg-[var(--border)]/50 border border-dashed border-[var(--border)] hover:border-[var(--accent)] rounded-xl text-xs font-extrabold text-[var(--accent)] cursor-pointer flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all"
+              className="w-full min-h-[44px] py-2.5 bg-[var(--bg)] hover:bg-[#FACC15]/10 border border-dashed border-[var(--editor-muted-card-border)] hover:border-[#FACC15]/60 rounded-xl text-xs font-extrabold text-[#FACC15] cursor-pointer flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all"
             >
               <Plus className="w-4 h-4" />
               <span>Add Room or Section</span>
             </button>
+            </div>
           </section>
 
-          {/* DEDICATED REPAIRS & HOURLY LABOR + SECONDARY ACCORDION DRAWERS */}
-          <div className="space-y-2.5" data-secondary-accordions="true">
-            {/* DEDICATED DRAWER: Repairs & Hourly Labor */}
-            <AccordionDrawer
-              id="repairs-labor"
-              title="Repairs & Hourly Labor"
-              subtitle={
-                repairs.length > 0
-                  ? formatRepairsSubtotalMeta(repairsBreakdown, repairRate, { compact: true }).replace(
-                      ' × ',
-                      ' @ '
-                    )
-                  : `Drywall patches, caulking, wood filler, scraping (@ $${repairRate}/hr)`
-              }
-              badge={repairsSummaryBadge}
-              icon={<Wrench className="w-4 h-4" />}
-              isOpen={openDrawers.repairsSection}
-              onToggle={() => toggleDrawer('repairsSection')}
-            >
+          {/* DEDICATED DRAWER: Repairs & Hourly Labor (Sky Blue Accent) */}
+          <AccordionDrawer
+            id="repairs-labor"
+            title="Repairs & Hourly Labor"
+            subtitle={
+              repairs.length > 0
+                ? formatRepairsSubtotalMeta(repairsBreakdown, repairRate, { compact: true }).replace(
+                    ' × ',
+                    ' @ '
+                  )
+                : `Drywall patches, caulking, wood filler, scraping (@ $${repairRate}/hr)`
+            }
+            badge={repairsSummaryBadge}
+            icon={<Wrench className="w-4 h-4" />}
+            variant="sky"
+            isOpen={openDrawers.repairsSection}
+            onToggle={() => toggleDrawer('repairsSection')}
+          >
               {/* Repair Hourly Rate ($/hr) Setting */}
               <div className="bg-[var(--bg)] border border-[var(--border)] rounded-xl p-3 flex flex-wrap items-center justify-between gap-2.5">
                 <div className="min-w-0">
@@ -3260,7 +3322,7 @@ export const JobModal: React.FC<JobModalProps> = ({
             {/* SINGLE CLEAN INPUT: Other Materials & Sundries ($) */}
             <div
               data-other-materials-sundries="true"
-              className="bg-[var(--surface-subtle)]/75 border border-[var(--border)] rounded-2xl px-3.5 py-3 flex flex-wrap items-center justify-between gap-2.5"
+              className="bg-[var(--editor-muted-card-bg)] border border-[var(--editor-muted-card-border)] rounded-2xl px-3.5 py-3 flex flex-wrap items-center justify-between gap-2.5"
             >
               <div className="min-w-0 flex-1">
                 <label
@@ -3302,11 +3364,166 @@ export const JobModal: React.FC<JobModalProps> = ({
                     value={sunVal || ''}
                     onChange={(e) => setSunVal(Math.max(0, parseFloat(e.target.value) || 0))}
                     placeholder="0"
-                    className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-xl pl-6 pr-2.5 py-1.5 text-sm font-black outline-none disabled:opacity-45 tabular-nums"
+                    className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--editor-muted-card-border)] focus:border-[var(--accent)] text-[var(--text)] rounded-xl pl-6 pr-2.5 py-1.5 text-sm font-black outline-none disabled:opacity-45 tabular-nums"
                   />
                 </div>
               </div>
             </div>
+          </div>
+
+          {/* VISUAL ZONE 3: COATINGS, TERMS & NOTES */}
+          <div data-editor-zone="coatings-terms-notes" className="space-y-2.5">
+            <EditorZoneHeader id="coatings-terms-notes" label="Coatings, Terms & Notes" />
+
+            {/* Whole-Gallon Coatings Summary (Emerald Green Accent) */}
+            <section
+              data-coatings-summary-bar="true"
+              data-coatings-totaler="true"
+              className="bg-[var(--editor-muted-card-bg)] border border-[var(--editor-muted-card-border)] border-l-4 border-l-[#34D399] rounded-2xl overflow-hidden"
+            >
+              <div className="px-3.5 py-2.5 bg-[#34D399]/[0.07] border-b border-[#34D399]/20 flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <span className="w-7 h-7 rounded-lg bg-[#34D399]/15 border border-[#34D399]/35 text-[#34D399] flex items-center justify-center shrink-0">
+                    <Paintbrush className="w-3.5 h-3.5 shrink-0" />
+                  </span>
+                  <span className="text-xs font-black uppercase text-[#34D399] tracking-wider">
+                    Whole-Gallon Coatings Summary
+                  </span>
+                </div>
+                <span className="text-[10px] font-bold text-[var(--text-muted)]">
+                  Always rounds up to the next full gallon
+                </span>
+              </div>
+
+              <div className="p-3 space-y-2.5">
+                <div className="grid grid-cols-1 min-[350px]:grid-cols-2 sm:grid-cols-3 gap-2">
+                  {/* Rounded-Up Whole Gallons */}
+                  <div className="min-[350px]:col-span-2 sm:col-span-1 bg-[var(--bg)] rounded-xl p-2 border border-[var(--editor-muted-card-border)] space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[8.5px] uppercase font-bold text-[var(--text-muted)]">
+                        Billed Gallons
+                      </span>
+                      <AutoCustomTag
+                        testId="project-gallons"
+                        isCustom={hasAnyCustomRoomGallons}
+                        resetTitle="Clear all room gallon overrides"
+                        onReset={resetAllRoomGallonsToAuto}
+                      />
+                    </div>
+                    <div className="flex items-baseline justify-between gap-1.5">
+                      <span
+                        data-totaler-rounded-gallons="true"
+                        className="text-sm sm:text-base font-black text-[#34D399] tabular-nums"
+                      >
+                        {totalPaintGals} {totalPaintGals === 1 ? 'Full Gal' : 'Full Gals'}
+                      </span>
+                      {exactPaintGals > 0 && exactPaintGals !== totalPaintGals && (
+                        <span className="text-[9.5px] font-semibold text-[var(--text-muted)] tabular-nums">
+                          {formatExactGallons(exactPaintGals)} → {totalPaintGals}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Rate ($/gal) — Standard $75/gal Default, Editable */}
+                  <div className="bg-[var(--bg)] rounded-xl p-2 border border-[var(--editor-muted-card-border)] space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <label
+                        htmlFor="paint-price-per-gal"
+                        className="text-[8.5px] uppercase font-bold text-[var(--text-muted)]"
+                      >
+                        Rate ($/gal)
+                      </label>
+                      <AutoCustomTag
+                        testId="paint-gal-rate"
+                        isCustom={manualPaintPrice}
+                        resetTitle={`Reset to standard $${DEFAULT_PAINT_PRICE_PER_GAL}/gal`}
+                        onReset={() => {
+                          setPaintPricePerGal(getDefaultPaintPricePerGal(jobType));
+                          setManualPaintPrice(false);
+                        }}
+                      />
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <span className="text-xs font-bold text-[var(--text-muted)]">$</span>
+                      <input
+                        id="paint-price-per-gal"
+                        type="number"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        value={paintPricePerGal}
+                        onChange={(e) => {
+                          const nextVal = parseFloat(e.target.value) || 0;
+                          setPaintPricePerGal(nextVal);
+                          setManualPaintPrice(nextVal !== getDefaultPaintPricePerGal(jobType));
+                        }}
+                        className="w-full min-h-[30px] bg-[var(--surface)] border border-[var(--border)] rounded-md px-2 py-0.5 text-xs font-black text-[var(--text)] outline-none tabular-nums"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Coatings Total ($) — Editable with Auto / Custom Reset */}
+                  <div className="bg-[var(--bg)] rounded-xl p-2 border border-[var(--editor-muted-card-border)] space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <label
+                        htmlFor="coatings-total-input"
+                        className="text-[8.5px] uppercase font-bold text-[var(--text-muted)]"
+                      >
+                        Coatings ($)
+                      </label>
+                      {!matsIncluded && (
+                        <AutoCustomTag
+                          testId="coatings-cost"
+                          isCustom={!autoCalcCoatings}
+                          resetTitle="Reset coatings total to Whole Gallons × Rate"
+                          onReset={() => {
+                            setAutoCalcCoatings(true);
+                            setMatVal(autoCoatingsCost);
+                          }}
+                        />
+                      )}
+                    </div>
+                    {matsIncluded ? (
+                      <div className="text-sm font-black text-[#34D399] pt-0.5">INCLUDED</div>
+                    ) : (
+                      <div className="flex items-center gap-1">
+                        <span className="text-xs font-bold text-[#34D399]">$</span>
+                        <input
+                          id="coatings-total-input"
+                          type="number"
+                          inputMode="decimal"
+                          autoComplete="off"
+                          value={autoCalcCoatings ? autoCoatingsCost : matVal}
+                          onChange={(e) => {
+                            const val = parseFloat(e.target.value) || 0;
+                            setMatVal(val);
+                            setAutoCalcCoatings(false);
+                          }}
+                          className="w-full min-h-[30px] bg-[var(--surface)] border border-[var(--border)] rounded-md px-2 py-0.5 text-xs font-black text-[#34D399] outline-none tabular-nums"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-0.5">
+                  <label className="flex items-center gap-2 cursor-pointer font-bold text-[#34D399]">
+                    <input
+                      type="checkbox"
+                      checked={matsIncluded}
+                      onChange={(e) => setMatsIncluded(e.target.checked)}
+                      className="w-4 h-4 rounded"
+                    />
+                    <span>Materials Included ($0)</span>
+                  </label>
+                  {!matsIncluded && (
+                    <span className="text-[10.5px] font-semibold text-[var(--text-muted)] tabular-nums">
+                      {totalPaintGals} full gal × ${paintPricePerGal}/gal = ${autoCoatingsCost}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </section>
 
             {/* DRAWER 2: Discounts (% / $), Tax & 50% Deposit / Payment Terms */}
             <AccordionDrawer
@@ -3315,6 +3532,7 @@ export const JobModal: React.FC<JobModalProps> = ({
               subtitle="Discounts, labor rate, tax, deposit, payments & signature"
               badge={pricingSummaryBadge}
               icon={<Percent className="w-4 h-4" />}
+              variant="muted"
               isOpen={openDrawers.pricingTerms}
               onToggle={() => toggleDrawer('pricingTerms')}
             >
@@ -3730,6 +3948,7 @@ export const JobModal: React.FC<JobModalProps> = ({
               subtitle="Private field notes — never printed on customer PDF"
               badge={notesSummaryBadge}
               icon={<Lock className="w-4 h-4" />}
+              variant="muted"
               isOpen={openDrawers.internalNotes}
               onToggle={() => toggleDrawer('internalNotes')}
             >
@@ -3752,150 +3971,6 @@ export const JobModal: React.FC<JobModalProps> = ({
               </div>
             </AccordionDrawer>
           </div>
-
-          {/* Compact Whole-Gallon Coatings Summary Bar (Directly Above Sticky Bottom Bar) */}
-          <section
-            data-coatings-summary-bar="true"
-            data-coatings-totaler="true"
-            className="bg-[var(--surface-subtle)]/80 border border-[var(--accent-border)] rounded-2xl p-3 space-y-2.5"
-          >
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <span className="inline-flex items-center gap-1.5 text-[10.5px] font-black uppercase text-[var(--accent)] tracking-wider">
-                <Paintbrush className="w-3.5 h-3.5 shrink-0" />
-                <span>Whole-Gallon Coatings Summary</span>
-              </span>
-              <span className="text-[10px] font-bold text-[var(--text-muted)]">
-                Always rounds up to the next full gallon
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 min-[350px]:grid-cols-2 sm:grid-cols-3 gap-2">
-              {/* Rounded-Up Whole Gallons */}
-              <div className="min-[350px]:col-span-2 sm:col-span-1 bg-[var(--bg)] rounded-xl p-2 border border-[var(--border)] space-y-1">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-[8.5px] uppercase font-bold text-[var(--text-muted)]">
-                    Billed Gallons
-                  </span>
-                  <AutoCustomTag
-                    testId="project-gallons"
-                    isCustom={hasAnyCustomRoomGallons}
-                    resetTitle="Clear all room gallon overrides"
-                    onReset={resetAllRoomGallonsToAuto}
-                  />
-                </div>
-                <div className="flex items-baseline justify-between gap-1.5">
-                  <span
-                    data-totaler-rounded-gallons="true"
-                    className="text-sm sm:text-base font-black text-[var(--accent)] tabular-nums"
-                  >
-                    {totalPaintGals} {totalPaintGals === 1 ? 'Full Gal' : 'Full Gals'}
-                  </span>
-                  {exactPaintGals > 0 && exactPaintGals !== totalPaintGals && (
-                    <span className="text-[9.5px] font-semibold text-[var(--text-muted)] tabular-nums">
-                      {formatExactGallons(exactPaintGals)} → {totalPaintGals}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* Rate ($/gal) — Standard $75/gal Default, Editable */}
-              <div className="bg-[var(--bg)] rounded-xl p-2 border border-[var(--border)] space-y-1">
-                <div className="flex items-center justify-between gap-1">
-                  <label
-                    htmlFor="paint-price-per-gal"
-                    className="text-[8.5px] uppercase font-bold text-[var(--text-muted)]"
-                  >
-                    Rate ($/gal)
-                  </label>
-                  <AutoCustomTag
-                    testId="paint-gal-rate"
-                    isCustom={manualPaintPrice}
-                    resetTitle={`Reset to standard $${DEFAULT_PAINT_PRICE_PER_GAL}/gal`}
-                    onReset={() => {
-                      setPaintPricePerGal(getDefaultPaintPricePerGal(jobType));
-                      setManualPaintPrice(false);
-                    }}
-                  />
-                </div>
-                <div className="flex items-center gap-1">
-                  <span className="text-xs font-bold text-[var(--text-muted)]">$</span>
-                  <input
-                    id="paint-price-per-gal"
-                    type="number"
-                    inputMode="decimal"
-                    autoComplete="off"
-                    value={paintPricePerGal}
-                    onChange={(e) => {
-                      const nextVal = parseFloat(e.target.value) || 0;
-                      setPaintPricePerGal(nextVal);
-                      setManualPaintPrice(nextVal !== getDefaultPaintPricePerGal(jobType));
-                    }}
-                    className="w-full min-h-[30px] bg-[var(--surface)] border border-[var(--border)] rounded-md px-2 py-0.5 text-xs font-black text-[var(--text)] outline-none tabular-nums"
-                  />
-                </div>
-              </div>
-
-              {/* Coatings Total ($) — Editable with Auto / Custom Reset */}
-              <div className="bg-[var(--bg)] rounded-xl p-2 border border-[var(--border)] space-y-1">
-                <div className="flex items-center justify-between gap-1">
-                  <label
-                    htmlFor="coatings-total-input"
-                    className="text-[8.5px] uppercase font-bold text-[var(--text-muted)]"
-                  >
-                    Coatings ($)
-                  </label>
-                  {!matsIncluded && (
-                    <AutoCustomTag
-                      testId="coatings-cost"
-                      isCustom={!autoCalcCoatings}
-                      resetTitle="Reset coatings total to Whole Gallons × Rate"
-                      onReset={() => {
-                        setAutoCalcCoatings(true);
-                        setMatVal(autoCoatingsCost);
-                      }}
-                    />
-                  )}
-                </div>
-                {matsIncluded ? (
-                  <div className="text-sm font-black text-[#30d158] pt-0.5">INCLUDED</div>
-                ) : (
-                  <div className="flex items-center gap-1">
-                    <span className="text-xs font-bold text-[#30d158]">$</span>
-                    <input
-                      id="coatings-total-input"
-                      type="number"
-                      inputMode="decimal"
-                      autoComplete="off"
-                      value={autoCalcCoatings ? autoCoatingsCost : matVal}
-                      onChange={(e) => {
-                        const val = parseFloat(e.target.value) || 0;
-                        setMatVal(val);
-                        setAutoCalcCoatings(false);
-                      }}
-                      className="w-full min-h-[30px] bg-[var(--surface)] border border-[var(--border)] rounded-md px-2 py-0.5 text-xs font-black text-[#30d158] outline-none tabular-nums"
-                    />
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-0.5">
-              <label className="flex items-center gap-2 cursor-pointer font-bold text-[#30d158]">
-                <input
-                  type="checkbox"
-                  checked={matsIncluded}
-                  onChange={(e) => setMatsIncluded(e.target.checked)}
-                  className="w-4 h-4 rounded"
-                />
-                <span>Materials Included ($0)</span>
-              </label>
-              {!matsIncluded && (
-                <span className="text-[10.5px] font-semibold text-[var(--text-muted)] tabular-nums">
-                  {totalPaintGals} full gal × ${paintPricePerGal}/gal = ${autoCoatingsCost}
-                </span>
-              )}
-            </div>
-          </section>
         </div>
 
         {/* ZONE 3: Sticky Bottom Summary (Live Estimate Total + Rounded Whole Gallons) & Single Primary Button */}

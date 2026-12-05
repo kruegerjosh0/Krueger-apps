@@ -323,10 +323,6 @@ export async function generateEstimateOrBillPdf(
 
   const repairsBreakdown = computeRepairsBreakdown(job.repairs, repairRate);
   const repairLaborTotal = repairsBreakdown.totalCost;
-  const repairsSubtotalMeta = formatRepairsSubtotalMeta(repairsBreakdown, repairRate).replace(
-    ' × ',
-    ' @ '
-  );
   const repairsItemMeta = formatRepairsSubtotalMeta(repairsBreakdown, repairRate, {
     compact: true,
   }).replace(' × ', ' @ ');
@@ -519,8 +515,8 @@ export async function generateEstimateOrBillPdf(
   const priceColWidth = 85;
   const itemTextWidth = contentWidth - priceColWidth; // e.g. 532 - 85 = 447 pt
 
-  // 5. SECTION: SCOPE OF WORK (2 FULL COATS)
-  drawSectionHeader('SCOPE OF WORK (2 FULL COATS)');
+  // 5. SECTION: SCOPE OF WORK
+  drawSectionHeader('SCOPE OF WORK: Apply two full coats of paint to all areas as follows');
 
   if (job.rooms && job.rooms.length > 0) {
     job.rooms.forEach((r) => {
@@ -713,23 +709,7 @@ export async function generateEstimateOrBillPdf(
 
       y = blockBottomY + 8;
     });
-
-    // Dedicated Repairs Section Subtotal row
-    checkPageBreak(26);
-    const repairSubtotalLabel = `Repairs Subtotal (${repairsSubtotalMeta})`;
-
-    doc.setFillColor(248, 246, 240);
-    doc.rect(margin, y - 4, contentWidth, 20, 'F');
-    doc.setDrawColor(220, 210, 185);
-    doc.setLineWidth(0.75);
-    doc.rect(margin, y - 4, contentWidth, 20, 'S');
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9.5);
-    doc.setTextColor(35, 23, 9);
-    doc.text(repairSubtotalLabel, margin + 8, y + 9);
-    doc.text(`$${repairLaborTotal}`, rightMargin - 8, y + 9, { align: 'right' });
-    y += 26;
+    y += 4;
   }
 
   // 7. SECTION: ITEMIZATION
@@ -837,7 +817,7 @@ export async function generateEstimateOrBillPdf(
     y += 18;
   }
 
-  // 8. PROJECT SUMMARY BANNER (Gold #f1c40f with dark border #3b2b1d)
+  // 8. FINAL TOTAL BANNER (Gold #f1c40f with dark border #3b2b1d)
   checkPageBreak(64);
   y += 6;
   const isBill = type === 'BILL';
@@ -851,15 +831,8 @@ export async function generateEstimateOrBillPdf(
   doc.rect(margin, y, contentWidth, 26, 'S');
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
-  doc.setTextColor(0, 0, 0);
-  const summaryLeftLabel =
-    computedPaintGals > 0
-      ? `PROJECT SUMMARY  •  ${computedPaintGals} ${computedPaintGals === 1 ? 'FULL GALLON' : 'FULL GALLONS'} PAINT`
-      : 'PROJECT SUMMARY';
-  doc.text(summaryLeftLabel, margin + 12, y + 17);
-
   doc.setFontSize(13);
+  doc.setTextColor(0, 0, 0);
   doc.text(`${labelTitle} ${labelVal}`, rightMargin - 12, y + 18, { align: 'right' });
   y += 32;
 

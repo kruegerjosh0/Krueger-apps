@@ -4,7 +4,6 @@ import {
   Calendar,
   CalendarPlus,
   ChevronDown,
-  ClipboardCheck,
   CloudSun,
   CloudUpload,
   Contact,
@@ -47,15 +46,10 @@ import {
   PAINT_SHEEN_OPTIONS,
   getDefaultPaintPricePerGal,
   resolveEffectivePaintPricePerGal,
-  getPrepCategoriesForJobType,
   getRoomQuickPresetsForJobType,
   getSurfaceRepairPresetsForJobType,
   normalizePipelineStage,
   formatScheduledDate,
-  isPrepLineChecked,
-  togglePrepScopeLine,
-  hasAnyCheckedPrepLine,
-  clearChecklistPrepLines,
   cleanOptionalSpec,
   computeRoomSqft,
   computeRoomExactGallons,
@@ -367,12 +361,10 @@ export const JobModal: React.FC<JobModalProps> = ({
   // Secondary collapsible accordion drawers start COLLAPSED by default
   const [openDrawers, setOpenDrawers] = useState<{
     repairsSection: boolean;
-    prepShopping: boolean;
     pricingTerms: boolean;
     internalNotes: boolean;
   }>({
     repairsSection: false,
-    prepShopping: false,
     pricingTerms: false,
     internalNotes: false,
   });
@@ -471,7 +463,6 @@ export const JobModal: React.FC<JobModalProps> = ({
     initialActiveSnap.payments ? initialActiveSnap.payments.map((p) => ({ ...p })) : []
   );
   const [clientSig, setClientSig] = useState<string>(job?.clientSig || '');
-  const [expandedRoomPrep, setExpandedRoomPrep] = useState<Record<number, boolean>>({});
 
   // Weather check result for job
   const [weatherAlert, setWeatherAlert] = useState<string | null>(null);
@@ -560,7 +551,6 @@ export const JobModal: React.FC<JobModalProps> = ({
       shouldAutoCalcCoatingsForSnapshot(snap, constants.spreadRate || 350, nextGalPrice)
     );
     setPayments(snap.payments ? snap.payments.map((p) => ({ ...p })) : []);
-    setExpandedRoomPrep({});
   };
 
   // Populate client contact fields and reset project state when switching customer or opening a different project
@@ -613,7 +603,6 @@ export const JobModal: React.FC<JobModalProps> = ({
     setMoreMenuOpen(false);
     setOpenDrawers({
       repairsSection: false,
-      prepShopping: false,
       pricingTerms: false,
       internalNotes: false,
     });
@@ -811,8 +800,7 @@ export const JobModal: React.FC<JobModalProps> = ({
   });
   const balanceDue = Math.max(0, grossTotal - totalPaid);
 
-  // Filtered prep categories, room quick presets & repair presets matching Interior / Exterior switch
-  const filteredPrepCategories = getPrepCategoriesForJobType(jobType);
+  // Filtered room quick presets & repair presets matching Interior / Exterior switch
   const filteredRoomQuickPresets = getRoomQuickPresetsForJobType(jobType);
   const filteredRepairPresets = getSurfaceRepairPresetsForJobType(jobType);
 
@@ -1029,30 +1017,12 @@ export const JobModal: React.FC<JobModalProps> = ({
     setRooms((prev) => prev.map((room) => ({ ...room, og: '' })));
   };
 
-  const toggleRoomPrepItem = (roomIndex: number, item: string) => {
-    const updated = [...rooms];
-    const currentPrep = Array.isArray(updated[roomIndex].prep) ? updated[roomIndex].prep! : [];
-    const exists = currentPrep.includes(item);
-    updated[roomIndex] = {
-      ...updated[roomIndex],
-      prep: exists ? currentPrep.filter((p) => p !== item) : [...currentPrep, item],
-    };
-    setRooms(updated);
-  };
-
-  const clearRoomPrepItems = (roomIndex: number) => {
-    const updated = [...rooms];
-    updated[roomIndex] = { ...updated[roomIndex], prep: [] };
-    setRooms(updated);
-  };
-
   const removeRoom = (index: number) => {
     setRooms((prev) => prev.filter((_, i) => i !== index));
     setExpandedRooms((prev) => shiftIndexMap(prev, index));
     setExpandedRoomMeasure((prev) => shiftIndexMap(prev, index));
     setRoomMeasureSurface((prev) => shiftIndexMap(prev, index));
     setCustomProductMode((prev) => shiftIndexMap(prev, index));
-    setExpandedRoomPrep((prev) => shiftIndexMap(prev, index));
   };
 
   const handleAddRepair = () => {
@@ -1523,11 +1493,6 @@ export const JobModal: React.FC<JobModalProps> = ({
   };
 
   // Compact badges for collapsed accordion bars
-  const totalRoomPrepCount = rooms.reduce(
-    (sum, r) => sum + (Array.isArray(r.prep) ? r.prep.length : 0),
-    0
-  );
-  const hasJobPrepText = Boolean(prepScope.trim() || scope.trim());
   const repairsSummaryBadge =
     repairs.length > 0
       ? repairsBreakdown.isAllFlat
@@ -1538,19 +1503,6 @@ export const JobModal: React.FC<JobModalProps> = ({
             repairHoursTotal === 1 ? 'hr' : 'hrs'
           } • $${repairLaborSubtotal.toLocaleString()}`
       : `$${repairRate}/hr`;
-
-  const prepSummaryBadge = (() => {
-    const contextParts: string[] = [];
-    if (totalRoomPrepCount > 0) contextParts.push(`${totalRoomPrepCount} room prep`);
-    if (customerSuppliedPaint || customerSuppliedSupplies) contextParts.push('Cust. supplied');
-    if (contextParts.length === 0 && hasJobPrepText) contextParts.push('Scope set');
-
-    if (effectiveSunCost > 0) {
-      const sundriesTag = `$${effectiveSunCost.toLocaleString()} sundries`;
-      return contextParts.length > 0 ? `${contextParts[0]} • ${sundriesTag}` : sundriesTag;
-    }
-    return contextParts.slice(0, 2).join(' • ') || undefined;
-  })();
 
   const pricingSummaryBadge = (() => {
     const parts: string[] = [];
@@ -2468,7 +2420,6 @@ export const JobModal: React.FC<JobModalProps> = ({
                   const hasCustomLegacySheen =
                     Boolean(cleanSheen) &&
                     !(PAINT_SHEEN_OPTIONS as readonly string[]).includes(cleanSheen);
-                  const roomPrepCount = Array.isArray(room.prep) ? room.prep.length : 0;
                   const paintTagParts = [cleanProd, cleanSheen, cleanColor].filter(Boolean);
                   const displayTitle = room.n.trim() || `Room #${idx + 1}`;
                   const galSummaryLabel = `${formatExactGallons(roomExactGals)} gal`;
@@ -2872,18 +2823,6 @@ export const JobModal: React.FC<JobModalProps> = ({
                                 <Paintbrush className="w-3 h-3 text-[var(--accent)]" />
                                 <span>Paint Product &amp; Color</span>
                               </span>
-                              {roomPrepCount > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenDrawers((prev) => ({ ...prev, prepShopping: true }));
-                                    setExpandedRoomPrep((prev) => ({ ...prev, [idx]: true }));
-                                  }}
-                                  className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] cursor-pointer"
-                                >
-                                  ✓ {roomPrepCount} prep item{roomPrepCount === 1 ? '' : 's'}
-                                </button>
-                              )}
                             </div>
 
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -3289,314 +3228,56 @@ export const JobModal: React.FC<JobModalProps> = ({
               </div>
             </AccordionDrawer>
 
-            {/* DRAWER 1: Prep & Shopping List Checklist (Filtered by Interior / Exterior) */}
-            <AccordionDrawer
-              id="prep-shopping"
-              title="Prep & Shopping List Checklist"
-              subtitle={`${jobType === 'EXTERIOR' ? 'Exterior' : 'Interior'} prep, sundries, room checklists & shopping list`}
-              badge={prepSummaryBadge}
-              icon={<ClipboardCheck className="w-4 h-4" />}
-              isOpen={openDrawers.prepShopping}
-              onToggle={() => toggleDrawer('prepShopping')}
+            {/* SINGLE CLEAN INPUT: Other Materials & Sundries ($) */}
+            <div
+              data-other-materials-sundries="true"
+              className="bg-[var(--surface-subtle)]/75 border border-[var(--border)] rounded-2xl px-3.5 py-3 flex flex-wrap items-center justify-between gap-2.5"
             >
-              {/* Dedicated Sundries ($) Currency Input + Quick-Tap Presets */}
-              <div
-                data-prep-sundries-card="true"
-                className="bg-[var(--bg)] border border-[var(--border)] rounded-xl p-3 space-y-2.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <label
-                      htmlFor="prep-sundries-input"
-                      className="text-[10px] uppercase font-extrabold text-[var(--accent)] tracking-wider block"
-                    >
-                      Sundries ($)
-                    </label>
-                    <p className="text-[10.5px] text-[var(--text-muted)]">
-                      {matsIncluded
-                        ? 'Materials Included ($0) is checked below'
-                        : 'Tape, plastic, caulk, drop cloths, roller covers & prep supplies'}
-                    </p>
-                  </div>
-                  {!matsIncluded && sunVal > 0 && (
-                    <button
-                      type="button"
-                      data-prep-sundries-clear="true"
-                      onClick={() => setSunVal(0)}
-                      className="text-[10px] font-bold text-[var(--text-muted)] hover:text-red-400 cursor-pointer shrink-0"
-                    >
-                      Clear ($0)
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative w-28 shrink-0">
-                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-black text-[var(--accent)] pointer-events-none">
-                      $
-                    </span>
-                    <input
-                      id="prep-sundries-input"
-                      data-prep-sundries-input="true"
-                      type="number"
-                      min="0"
-                      step="1"
-                      inputMode="decimal"
-                      autoComplete="off"
-                      disabled={matsIncluded}
-                      value={sunVal || ''}
-                      onChange={(e) => setSunVal(Math.max(0, parseFloat(e.target.value) || 0))}
-                      placeholder="0"
-                      className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-lg pl-6 pr-2.5 py-1.5 text-sm font-black outline-none disabled:opacity-45 tabular-nums"
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {[25, 50, 75, 100].map((presetAmt) => {
-                      const isSelected = !matsIncluded && Math.round(sunVal) === presetAmt;
-                      return (
-                        <button
-                          key={presetAmt}
-                          type="button"
-                          data-sundries-preset={presetAmt}
-                          disabled={matsIncluded}
-                          onClick={() => setSunVal(presetAmt)}
-                          className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold border cursor-pointer transition-all active:scale-95 disabled:opacity-40 tabular-nums ${
-                            isSelected
-                              ? 'bg-[var(--accent)] text-[#111111] border-[var(--accent)] font-black'
-                              : 'bg-[var(--surface)] text-[var(--text)] border-[var(--border)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
-                          }`}
-                        >
-                          ${presetAmt}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              {/* Quick-Tap Job Prep & Setup Checklist (Filtered by Job Mode) */}
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2">
-                    <label className="text-[10px] uppercase font-extrabold text-[var(--accent)] tracking-wider">
-                      {jobType === 'EXTERIOR' ? 'Exterior' : 'Interior'} Prep &amp; Setup Checklist
-                    </label>
-                    <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-[var(--bg)] border border-[var(--border)] text-[var(--text-muted)]">
-                      {jobType}
-                    </span>
-                  </div>
-                  {hasAnyCheckedPrepLine(prepScope) && (
-                    <button
-                      type="button"
-                      onClick={() => setPrepScope((prev) => clearChecklistPrepLines(prev))}
-                      className="text-[10px] font-bold text-red-400 hover:underline cursor-pointer"
-                    >
-                      Clear Prep
-                    </button>
-                  )}
-                </div>
-
-                <div className="space-y-2" data-prep-checklist-mode={jobType}>
-                  {filteredPrepCategories.map((category) => (
-                    <div
-                      key={category.id}
-                      className="bg-[var(--bg)] border border-[var(--border)] rounded-xl p-2.5 space-y-2"
-                    >
-                      <div className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1.5">
-                        <span>{category.icon}</span>
-                        <span>{category.label}</span>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {category.items.map((prepOption) => {
-                          const checked = isPrepLineChecked(prepScope, prepOption);
-                          return (
-                            <button
-                              key={prepOption.label}
-                              type="button"
-                              title={prepOption.scopeText}
-                              onClick={() =>
-                                setPrepScope((prev) => togglePrepScopeLine(prev, prepOption))
-                              }
-                              className={`min-h-[34px] text-[11px] px-2.5 py-1.5 rounded-lg border transition-all cursor-pointer flex items-center gap-1.5 active:scale-95 ${
-                                checked
-                                  ? 'bg-[#f1c40f] text-[#111111] border-[#f1c40f] font-black shadow-xs'
-                                  : 'bg-[var(--surface)] text-[var(--text)] border-[var(--border)] hover:border-[#f1c40f]/60 font-semibold'
-                              }`}
-                            >
-                              <span>{checked ? '✓' : '+'}</span>
-                              <span>{prepOption.label}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <textarea
-                  rows={4}
-                  autoComplete="off"
-                  value={prepScope}
-                  onChange={(e) => setPrepScope(e.target.value)}
-                  placeholder="Selected prep scope lines appear here — or type custom prep notes..."
-                  className="w-full bg-[var(--bg)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-xl p-2.5 text-xs leading-relaxed outline-none"
-                />
-              </div>
-
-              {/* Per-Room Prep Checklists */}
-              {rooms.length > 0 && (
-                <div className="space-y-2 pt-1 border-t border-[var(--border)]/70">
-                  <div className="text-[10px] uppercase font-extrabold text-[var(--text-muted)] tracking-wider">
-                    Per-Room Prep Checklist
-                  </div>
-                  {rooms.map((room, idx) => {
-                    const selectedRoomPrep = Array.isArray(room.prep) ? room.prep : [];
-                    const isRoomPrepOpen = !!expandedRoomPrep[idx];
-                    return (
-                      <div
-                        key={idx}
-                        className="bg-[var(--bg)] border border-[var(--border)] rounded-xl overflow-hidden"
-                      >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedRoomPrep((prev) => ({ ...prev, [idx]: !prev[idx] }))
-                          }
-                          className="w-full min-h-[42px] px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-[var(--border)]/30 cursor-pointer"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="text-xs font-bold text-[var(--text)] truncate">
-                              {room.n.trim() || `Room #${idx + 1}`}
-                            </span>
-                            {selectedRoomPrep.length > 0 && (
-                              <span className="text-[9.5px] font-black px-1.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)] shrink-0">
-                                {selectedRoomPrep.length} selected
-                              </span>
-                            )}
-                          </div>
-                          <span className="text-[10px] font-bold text-[var(--text-muted)] shrink-0">
-                            {isRoomPrepOpen ? 'Hide' : 'Select'}
-                          </span>
-                        </button>
-
-                        {!isRoomPrepOpen && selectedRoomPrep.length > 0 && (
-                          <div className="px-3 pb-2 flex flex-wrap gap-1">
-                            {selectedRoomPrep.map((item) => (
-                              <span
-                                key={item}
-                                className="text-[9.5px] font-bold bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)] px-1.5 py-0.5 rounded"
-                              >
-                                ✓ {item}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-
-                        {isRoomPrepOpen && (
-                          <div className="p-2.5 border-t border-[var(--border)] space-y-2.5 bg-[var(--surface)]/60">
-                            {filteredPrepCategories.map((category) => (
-                              <div key={category.id} className="space-y-1.5">
-                                <div className="text-[9.5px] font-extrabold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1">
-                                  <span>{category.icon}</span>
-                                  <span>{category.label}</span>
-                                </div>
-                                <div className="flex flex-wrap gap-1.5">
-                                  {category.items.map((prepOption) => {
-                                    const isSelected = selectedRoomPrep.includes(prepOption.label);
-                                    return (
-                                      <button
-                                        key={prepOption.label}
-                                        type="button"
-                                        title={prepOption.scopeText}
-                                        onClick={() => toggleRoomPrepItem(idx, prepOption.label)}
-                                        className={`min-h-[32px] text-[10.5px] px-2.5 py-1 rounded-lg border transition-all cursor-pointer flex items-center gap-1 active:scale-95 ${
-                                          isSelected
-                                            ? 'bg-[#f1c40f] text-[#111111] border-[#f1c40f] font-black'
-                                            : 'bg-[var(--bg)] text-[var(--text)] border-[var(--border)] hover:border-[#f1c40f]/60 font-semibold'
-                                        }`}
-                                      >
-                                        <span>{isSelected ? '✓' : '+'}</span>
-                                        <span>{prepOption.label}</span>
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-                            ))}
-                            {selectedRoomPrep.length > 0 && (
-                              <div className="flex justify-end pt-1 border-t border-[var(--border)]/60">
-                                <button
-                                  type="button"
-                                  onClick={() => clearRoomPrepItems(idx)}
-                                  className="text-[10px] font-bold text-red-400 hover:underline cursor-pointer"
-                                >
-                                  Clear room prep ({selectedRoomPrep.length})
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* General Scope Notes */}
-              <div className="pt-1 border-t border-[var(--border)]/70">
-                <label className="text-[10px] uppercase font-bold text-[var(--text-muted)] block mb-1">
-                  General Scope Notes
+              <div className="min-w-0 flex-1">
+                <label
+                  htmlFor="other-materials-sundries-input"
+                  className="text-xs sm:text-[13px] font-extrabold text-[var(--text)] leading-snug block"
+                >
+                  Other Materials &amp; Sundries ($)
                 </label>
-                <textarea
-                  rows={2}
-                  autoComplete="off"
-                  value={scope}
-                  onChange={(e) => setScope(e.target.value)}
-                  placeholder="Apply 2 full coats of latex satin on walls, semi-gloss on baseboards and doors..."
-                  className="w-full bg-[var(--bg)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-xl p-2.5 text-xs outline-none"
-                />
+                <span className="text-[10.5px] text-[var(--text-muted)] block mt-0.5">
+                  {matsIncluded
+                    ? 'Materials Included ($0) is checked below'
+                    : 'Optional flat amount added to total & 50% deposit'}
+                </span>
               </div>
-
-              {/* Shopping List Flags & Action */}
-              <div className="bg-[var(--bg)] border border-[var(--border)] rounded-xl p-3 space-y-2.5">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
-                  <label className="flex items-center gap-2 cursor-pointer font-bold text-[var(--text)]">
-                    <input
-                      type="checkbox"
-                      data-customer-supplied-paint="true"
-                      checked={customerSuppliedPaint}
-                      onChange={(e) => setCustomerSuppliedPaint(e.target.checked)}
-                      className="w-4 h-4 rounded"
-                    />
-                    <span>Customer Supplied Paint</span>
-                  </label>
-
-                  <label className="flex items-center gap-2 cursor-pointer font-bold text-[var(--text)]">
-                    <input
-                      type="checkbox"
-                      data-customer-supplied-supplies="true"
-                      checked={customerSuppliedSupplies}
-                      onChange={(e) => setCustomerSuppliedSupplies(e.target.checked)}
-                      className="w-4 h-4 rounded"
-                    />
-                    <span>Customer Supplied Supplies</span>
-                  </label>
-                </div>
-
-                {onSendToShoppingList && (
+              <div className="flex items-center gap-2 shrink-0">
+                {!matsIncluded && sunVal > 0 && (
                   <button
                     type="button"
-                    data-job-send-shopping-btn="true"
-                    onClick={handleTriggerShoppingList}
-                    className="w-full min-h-[42px] py-2 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-400/50 text-emerald-200 font-extrabold text-xs rounded-xl cursor-pointer transition-transform active:scale-[0.99] flex items-center justify-center gap-2"
+                    data-other-materials-clear="true"
+                    onClick={() => setSunVal(0)}
+                    className="text-[10.5px] font-bold text-[var(--text-muted)] hover:text-red-400 cursor-pointer"
                   >
-                    <ShoppingCart className="w-4 h-4" />
-                    <span>Generate Materials &amp; Shopping List</span>
+                    Clear
                   </button>
                 )}
+                <div className="relative w-28">
+                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-black text-[var(--accent)] pointer-events-none">
+                    $
+                  </span>
+                  <input
+                    id="other-materials-sundries-input"
+                    data-other-materials-sundries-input="true"
+                    type="number"
+                    min="0"
+                    step="1"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    disabled={matsIncluded}
+                    value={sunVal || ''}
+                    onChange={(e) => setSunVal(Math.max(0, parseFloat(e.target.value) || 0))}
+                    placeholder="0"
+                    className="w-full min-h-[40px] bg-[var(--bg)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-xl pl-6 pr-2.5 py-1.5 text-sm font-black outline-none disabled:opacity-45 tabular-nums"
+                  />
+                </div>
               </div>
-            </AccordionDrawer>
+            </div>
 
             {/* DRAWER 2: Discounts (% / $), Tax & 50% Deposit / Payment Terms */}
             <AccordionDrawer

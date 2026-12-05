@@ -800,7 +800,7 @@ export async function generateEstimateOrBillPdf(
       `$${matCost}`
     );
     if (sundriesCost > 0) {
-      drawItemizationRow('Sundries & Prep Materials', `$${sundriesCost}`);
+      drawItemizationRow('Other Materials and Sundries', `$${sundriesCost}`);
     }
   }
 

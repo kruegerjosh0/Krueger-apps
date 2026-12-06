@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { ChevronDown } from 'lucide-react';
 import {
   DailyForecast,
   HourlyForecast,
   LocationInfo,
   NextTwoHoursSlot,
-  PrecipMode,
   WorkabilityStatus,
 } from '../types';
 import {
@@ -125,20 +125,6 @@ function formatLocationLabel(loc: LocationInfo): string {
   return `${loc.name}, ${r}`;
 }
 
-function getMinuteBarSegmentClass(mode: PrecipMode, allDry: boolean): string {
-  if (allDry || mode === 'DRY') return 'bg-emerald-500';
-  switch (mode) {
-    case 'SNOW':
-      return 'bg-sky-400';
-    case 'WINTRY_MIX':
-      return 'bg-amber-400';
-    case 'RAIN':
-      return 'bg-blue-500';
-    default:
-      return 'bg-emerald-500';
-  }
-}
-
 interface MinuteCastSummary {
   allDry: boolean;
   headline: string;
@@ -227,6 +213,12 @@ function getReadinessPillClass(status: PaintReadinessStatus): string {
   return 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/45';
 }
 
+function getReadinessBadgeLabel(status: PaintReadinessStatus): 'GO' | 'CAUTION' | 'STOP' {
+  if (status === 'STOP') return 'STOP';
+  if (status === 'CAUTION') return 'CAUTION';
+  return 'GO';
+}
+
 function mapWorkabilityToReadiness(status: WorkabilityStatus): PaintReadinessStatus {
   if (status === 'SNOW_ICE_RISK') return 'STOP';
   if (status === 'CAUTION') return 'CAUTION';
@@ -236,7 +228,7 @@ function mapWorkabilityToReadiness(status: WorkabilityStatus): PaintReadinessSta
 function evaluatePaintReadiness(
   current: FullWeatherResponse['current'],
   todayDaily?: DailyForecast
-): { overall: PaintReadinessStatus; items: PaintReadinessItem[] } {
+): { overall: PaintReadinessStatus; summaryReason: string; items: PaintReadinessItem[] } {
   const tonightLow = todayDaily?.tempMin ?? current.temp;
   const dewSpread = current.temp - current.dewPoint;
 
@@ -315,7 +307,36 @@ function evaluatePaintReadiness(
     overall = 'CAUTION';
   }
 
-  return { overall, items };
+  // Concise 1-line summary prioritizing any active STOP/CAUTION factors
+  const dewLabel = `Dew point spread ${dewSpread >= 0 ? '+' : ''}${dewSpread}°F`;
+  const windLabel = `Gusts ${current.windGusts} mph`;
+  const tempLabel =
+    current.temp < 50 ? `Temp ${current.temp}°` : `Low ${tonightLow}°`;
+
+  const flagged: string[] = [];
+  if (hasActivePrecip) {
+    flagged.push(
+      current.precipMode === 'SNOW'
+        ? 'Active snow'
+        : current.precipMode === 'WINTRY_MIX'
+          ? 'Wintry mix'
+          : 'Active rain'
+    );
+  }
+  if (dewStatus !== 'GOOD') flagged.push(dewLabel);
+  if (windStatus !== 'GOOD') flagged.push(windLabel);
+  if (tempStatus !== 'GOOD') flagged.push(tempLabel);
+
+  const summaryParts = [...flagged];
+  if (summaryParts.length < 2 && !summaryParts.includes(dewLabel)) {
+    summaryParts.push(dewLabel);
+  }
+  if (summaryParts.length < 2 && !summaryParts.includes(windLabel)) {
+    summaryParts.push(windLabel);
+  }
+  const summaryReason = summaryParts.slice(0, 2).join(' • ');
+
+  return { overall, summaryReason, items };
 }
 
 function formatDaylightRemaining(sunriseIso?: string, sunsetIso?: string): string {
@@ -359,6 +380,7 @@ export const WeatherView: React.FC<WeatherViewProps> = ({
 
   // Strict single-panel AccuWeather tabs: NOW | HOURLY | DAILY
   const [activeTab, setActiveTab] = useState<WeatherTabId>('NOW');
+  const [paintReadinessOpen, setPaintReadinessOpen] = useState(false);
   const [expandedHourIso, setExpandedHourIso] = useState<string | null>(null);
   const [expandedDayDate, setExpandedDayDate] = useState<string | null>(null);
 
@@ -457,19 +479,6 @@ export const WeatherView: React.FC<WeatherViewProps> = ({
 
   const todayWorkBadge = guard ? getWorkBadgeMeta(guard.paintingStatus) : null;
   const minuteCast = summarizeNextTwoHours(nextTwoHours);
-  const minuteBarSlots: NextTwoHoursSlot[] =
-    nextTwoHours.length > 0
-      ? nextTwoHours.slice(0, 8)
-      : Array.from({ length: 8 }, (_, idx) => ({
-          isoTime: '',
-          minuteOffset: idx * 15,
-          timeStr: idx === 0 ? 'Now' : `+${idx * 15}m`,
-          rainIn: 0,
-          snowfallIn: 0,
-          precipIn: 0,
-          precipProb: 0,
-          mode: 'DRY' as PrecipMode,
-        }));
   const dewSpread = current ? current.temp - current.dewPoint : 10;
   const paintReadiness = current ? evaluatePaintReadiness(current, todayDaily) : null;
   const daylightRemainingLabel = formatDaylightRemaining(
@@ -708,167 +717,170 @@ export const WeatherView: React.FC<WeatherViewProps> = ({
             </div>
           </div>
 
-          {/* 2. Compact Horizontal MinuteCast® 120-Minute Timeline Card */}
-          <div className="bg-[#121418] border border-[#22262e] rounded-2xl px-3.5 py-3 shadow-md flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="w-1.5 h-3.5 rounded-full bg-[#F05514] shrink-0" aria-hidden="true" />
-                <h3 className="text-[10.5px] font-black uppercase tracking-widest text-[#cbd5e1]">
-                  MinuteCast®
-                </h3>
-                <span className="text-[10px] text-[#64748b] font-semibold hidden sm:inline">
-                  Next 120 min
+          {/* 2. Compact Collapsible Paint Readiness Bar (Collapsed by Default) */}
+          {paintReadiness && (
+            <div
+              data-paint-readiness-bar="true"
+              data-paint-readiness-expanded={paintReadinessOpen ? 'true' : 'false'}
+              className="bg-[#121418] border border-[#22262e] rounded-2xl overflow-hidden shadow-md"
+            >
+              <button
+                type="button"
+                data-paint-readiness-toggle="true"
+                aria-expanded={paintReadinessOpen}
+                onClick={() => setPaintReadinessOpen((prev) => !prev)}
+                className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-left hover:bg-white/[0.03] active:bg-white/[0.05] transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <span
+                    data-paint-readiness-badge="true"
+                    className={`text-[9.5px] font-black uppercase px-2.5 py-0.5 rounded-full tracking-wider shrink-0 ${getReadinessPillClass(
+                      paintReadiness.overall
+                    )}`}
+                  >
+                    {getReadinessBadgeLabel(paintReadiness.overall)}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#94a3b8] block leading-none mb-0.5">
+                      Paint Readiness
+                    </span>
+                    <span
+                      data-paint-readiness-reason="true"
+                      className="text-xs font-semibold text-[#e2e8f0] block truncate leading-snug"
+                    >
+                      {paintReadiness.summaryReason}
+                    </span>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`w-4 h-4 text-[#94a3b8] shrink-0 transition-transform duration-200 ${
+                    paintReadinessOpen ? 'rotate-180 text-[#F05514]' : ''
+                  }`}
+                />
+              </button>
+
+              {paintReadinessOpen && (
+                <div
+                  data-paint-readiness-details="true"
+                  className="px-3.5 pb-3.5 pt-2.5 border-t border-[#22262e] grid grid-cols-1 sm:grid-cols-3 gap-2"
+                >
+                  {paintReadiness.items.map((item) => (
+                    <div
+                      key={item.id}
+                      className="bg-[#0b0d11] border border-[#22262e] rounded-xl p-2.5 flex flex-col gap-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-extrabold uppercase tracking-wide text-[#9ca3af]">
+                          {item.title}
+                        </span>
+                        <span
+                          className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full tracking-wider shrink-0 ${getReadinessPillClass(
+                            item.status
+                          )}`}
+                        >
+                          {getReadinessBadgeLabel(item.status)}
+                        </span>
+                      </div>
+                      <div className="text-xs font-black text-white tabular-nums">
+                        {item.reading}
+                      </div>
+                      <div className="text-[10.5px] text-[#94a3b8] leading-snug">
+                        {item.detail}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 3. Combined Compact 1-Line MinuteCast® + Next 6 Hours Strip (Above the Fold) */}
+          <div
+            data-minute-and-six-hours="true"
+            className="bg-[#121418] border border-[#22262e] rounded-2xl overflow-hidden shadow-md"
+          >
+            {/* Compact 1-Line MinuteCast Rain Summary Bar */}
+            <div
+              data-minutecast-compact="true"
+              className="px-3.5 py-2.5 bg-white/[0.02] border-b border-[#22262e] flex items-center justify-between gap-2"
+            >
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <span className="text-sm leading-none shrink-0" aria-hidden="true">
+                  {minuteCast.icon}
+                </span>
+                <span className="text-xs font-semibold text-[#e2e8f0] truncate">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-[#f58a58] mr-1.5">
+                    2h Rain
+                  </span>
+                  {minuteCast.headline}
                 </span>
               </div>
               <span
-                className={`text-[9.5px] font-black uppercase px-2.5 py-0.5 rounded-full tracking-wider shrink-0 ${minuteCast.badgeColor}`}
+                className={`text-[9.5px] font-black uppercase px-2 py-0.5 rounded-full tracking-wider shrink-0 ${minuteCast.badgeColor}`}
               >
-                {minuteCast.badgeText} • 2 HR
+                {minuteCast.badgeText}
               </span>
             </div>
 
-            {/* 8 x 15-Minute Segmented Horizontal Bar */}
-            <div className="space-y-1">
-              <div
-                className="grid grid-cols-8 gap-1"
-                role="img"
-                aria-label={minuteCast.headline}
-              >
-                {minuteBarSlots.map((slot, idx) => (
-                  <div
-                    key={slot.minuteOffset ?? idx}
-                    title={`${slot.timeStr}: ${slot.mode}`}
-                    className={`h-2.5 rounded-full transition-colors ${getMinuteBarSegmentClass(
-                      slot.mode,
-                      minuteCast.allDry
-                    )} ${slot.mode === 'DRY' && !minuteCast.allDry ? 'opacity-45' : 'opacity-95'}`}
-                  />
-                ))}
-              </div>
-              <div className="flex items-center justify-between text-[9px] font-bold text-[#64748b] tabular-nums">
-                <span className="text-[#F05514] font-black">NOW</span>
-                <span>30m</span>
-                <span>60m</span>
-                <span>90m</span>
-                <span>120m</span>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[#e2e8f0] leading-snug">
-              <span className="text-sm leading-none shrink-0" aria-hidden="true">
-                {minuteCast.icon}
-              </span>
-              <span>{minuteCast.headline}</span>
-            </div>
-          </div>
-
-          {/* 3. Structured Exterior Paint Readiness Grid */}
-          {paintReadiness && (
-            <div className="bg-[#121418] border border-[#22262e] rounded-2xl p-3.5 shadow-md flex flex-col gap-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <span className="w-1.5 h-3.5 rounded-full bg-[#F05514]" aria-hidden="true" />
-                  <h3 className="text-[10.5px] font-black uppercase tracking-widest text-[#cbd5e1]">
-                    Exterior Paint Readiness
-                  </h3>
-                </div>
-                <span
-                  className={`text-[9.5px] font-black uppercase px-2.5 py-0.5 rounded-full tracking-wider ${getReadinessPillClass(
-                    paintReadiness.overall
-                  )}`}
-                >
-                  {paintReadiness.overall}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                {paintReadiness.items.map((item) => (
-                  <div
-                    key={item.id}
-                    className="bg-[#0b0d11] border border-[#22262e] rounded-xl p-2.5 flex flex-col gap-1"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-extrabold uppercase tracking-wide text-[#9ca3af]">
-                        {item.title}
-                      </span>
-                      <span
-                        className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full tracking-wider shrink-0 ${getReadinessPillClass(
-                          item.status
-                        )}`}
-                      >
-                        {item.status}
-                      </span>
-                    </div>
-                    <div className="text-xs font-black text-white tabular-nums">
-                      {item.reading}
-                    </div>
-                    <div className="text-[10.5px] text-[#94a3b8] leading-snug">
-                      {item.detail}
-                    </div>
+            {/* Next 6 Hours Horizontal Strip */}
+            {nextSixHours.length > 0 && (
+              <div data-next-six-hours="true" className="p-3.5 flex flex-col gap-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-1.5 h-3.5 rounded-full bg-[#F05514]" aria-hidden="true" />
+                    <h3 className="text-[10.5px] font-black uppercase tracking-widest text-[#cbd5e1]">
+                      Next 6 Hours
+                    </h3>
                   </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* 4. Today's Next-6-Hours Strip */}
-          {nextSixHours.length > 0 && (
-            <div className="bg-[#121418] border border-[#22262e] rounded-2xl p-3.5 shadow-md flex flex-col gap-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <span className="w-1.5 h-3.5 rounded-full bg-[#F05514]" aria-hidden="true" />
-                  <h3 className="text-[10.5px] font-black uppercase tracking-widest text-[#cbd5e1]">
-                    Next 6 Hours
-                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('HOURLY')}
+                    className="text-[10px] font-extrabold text-[#f58a58] hover:text-[#F05514] cursor-pointer"
+                  >
+                    Full Hourly →
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('HOURLY')}
-                  className="text-[10px] font-extrabold text-[#f58a58] hover:text-[#F05514] cursor-pointer"
-                >
-                  Full Hourly →
-                </button>
-              </div>
 
-              <div className="grid grid-cols-6 gap-1 sm:gap-2">
-                {nextSixHours.map((h, idx) => {
-                  const icon = h.snowfallIn > 0 ? '❄️' : h.precipIcon;
-                  const isWet = h.snowfallIn > 0 || h.rainIn > 0 || h.rainProb >= 20;
-                  return (
-                    <div
-                      key={h.isoTime}
-                      className={`rounded-xl border px-1 py-2 flex flex-col items-center justify-between gap-1 text-center ${
-                        idx === 0
-                          ? 'bg-[#F05514]/15 border-[#F05514]/45'
-                          : 'bg-[#0b0d11] border-[#22262e]'
-                      }`}
-                    >
-                      <span
-                        className={`text-[9.5px] sm:text-[10px] font-extrabold truncate max-w-full ${
-                          idx === 0 ? 'text-[#f58a58]' : 'text-[#9ca3af]'
+                <div className="grid grid-cols-6 gap-1 sm:gap-2">
+                  {nextSixHours.map((h, idx) => {
+                    const icon = h.snowfallIn > 0 ? '❄️' : h.precipIcon;
+                    const isWet = h.snowfallIn > 0 || h.rainIn > 0 || h.rainProb >= 20;
+                    return (
+                      <div
+                        key={h.isoTime}
+                        className={`rounded-xl border px-1 py-2 flex flex-col items-center justify-between gap-1 text-center ${
+                          idx === 0
+                            ? 'bg-[#F05514]/15 border-[#F05514]/45'
+                            : 'bg-[#0b0d11] border-[#22262e]'
                         }`}
                       >
-                        {h.timeStr}
-                      </span>
-                      <span className="text-base sm:text-lg leading-none" aria-hidden="true">
-                        {icon}
-                      </span>
-                      <span className="text-xs sm:text-sm font-black text-white tabular-nums">
-                        {h.temp}°
-                      </span>
-                      <span
-                        className={`text-[9px] sm:text-[9.5px] font-bold tabular-nums ${
-                          isWet ? 'text-sky-300' : 'text-[#64748b]'
-                        }`}
-                      >
-                        💧{h.rainProb}%
-                      </span>
-                    </div>
-                  );
-                })}
+                        <span
+                          className={`text-[9.5px] sm:text-[10px] font-extrabold truncate max-w-full ${
+                            idx === 0 ? 'text-[#f58a58]' : 'text-[#9ca3af]'
+                          }`}
+                        >
+                          {h.timeStr}
+                        </span>
+                        <span className="text-base sm:text-lg leading-none" aria-hidden="true">
+                          {icon}
+                        </span>
+                        <span className="text-xs sm:text-sm font-black text-white tabular-nums">
+                          {h.temp}°
+                        </span>
+                        <span
+                          className={`text-[9px] sm:text-[9.5px] font-bold tabular-nums ${
+                            isWet ? 'text-sky-300' : 'text-[#64748b]'
+                          }`}
+                        >
+                          💧{h.rainProb}%
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
 
           {/* 5. 2x3 Current Conditions Metric Cards Grid */}
           <div

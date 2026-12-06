@@ -1,12 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, Search, Trash2, X } from 'lucide-react';
+import { ChevronDown, Search, Star, Trash2, X } from 'lucide-react';
 import { Customer, FieldNote } from '../types';
+
+type NoteFilterMode = 'ALL' | 'STARRED' | 'AZ';
 
 interface NotesViewProps {
   notes: FieldNote[];
   customers: Customer[];
   onCreateNote: (title: string, body: string) => void;
   onUpdateNote: (id: number, title: string, body: string) => void;
+  onToggleStarNote: (id: number) => void;
   onDeleteNote: (id: number) => void;
 }
 
@@ -28,11 +31,13 @@ export const NotesView: React.FC<NotesViewProps> = ({
   customers,
   onCreateNote,
   onUpdateNote,
+  onToggleStarNote,
   onDeleteNote,
 }) => {
   const [newTitle, setNewTitle] = useState('');
   const [newBody, setNewBody] = useState('');
   const [search, setSearch] = useState('');
+  const [filterMode, setFilterMode] = useState<NoteFilterMode>('ALL');
 
   // Single inline expanded card state
   const [expandedId, setExpandedId] = useState<number | null>(null);
@@ -59,9 +64,19 @@ export const NotesView: React.FC<NotesViewProps> = ({
     return names.sort((a, b) => a.localeCompare(b));
   }, [customers]);
 
+  const starredCount = useMemo(() => notes.filter((n) => Boolean(n.pinned)).length, [notes]);
+
+  const getNoteDisplayTitle = (note: FieldNote): string => {
+    const linkedCustomerName = note.linkedCustomerId
+      ? customerById.get(note.linkedCustomerId)?.name || ''
+      : '';
+    return (note.title || '').trim() || linkedCustomerName || note.date || 'Field Note';
+  };
+
   const filteredNotes = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = notes.filter((n) => {
+      if (filterMode === 'STARRED' && !n.pinned) return false;
       if (!q) return true;
       const linkedCustomerName = n.linkedCustomerId
         ? customerById.get(n.linkedCustomerId)?.name || ''
@@ -73,8 +88,23 @@ export const NotesView: React.FC<NotesViewProps> = ({
         linkedCustomerName.toLowerCase().includes(q)
       );
     });
-    return [...list].sort((a, b) => b.id - a.id);
-  }, [notes, search, customerById]);
+
+    return [...list].sort((a, b) => {
+      if (filterMode === 'AZ') {
+        const titleA = getNoteDisplayTitle(a);
+        const titleB = getNoteDisplayTitle(b);
+        const cmp = titleA.localeCompare(titleB, undefined, { sensitivity: 'base' });
+        if (cmp !== 0) return cmp;
+        return b.id - a.id;
+      }
+
+      // Default ('ALL') and 'STARRED': Starred pinned first, then newest
+      const starA = a.pinned ? 0 : 1;
+      const starB = b.pinned ? 0 : 1;
+      if (starA !== starB) return starA - starB;
+      return b.id - a.id;
+    });
+  }, [notes, search, filterMode, customerById]);
 
   const handleQuickAdd = (e: React.FormEvent) => {
     e.preventDefault();
@@ -108,6 +138,12 @@ export const NotesView: React.FC<NotesViewProps> = ({
     setExpandedId(null);
   };
 
+  const handleStarClick = (e: React.MouseEvent, noteId: number) => {
+    e.stopPropagation();
+    setPendingDeleteId(null);
+    onToggleStarNote(noteId);
+  };
+
   const handleDeleteClick = (e: React.MouseEvent, noteId: number) => {
     e.stopPropagation();
     if (pendingDeleteId !== noteId) {
@@ -123,8 +159,14 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   const canSaveNew = Boolean(newTitle.trim() || newBody.trim());
 
+  const filterPills: Array<{ id: NoteFilterMode; label: string }> = [
+    { id: 'ALL', label: 'All' },
+    { id: 'STARRED', label: starredCount > 0 ? `★ Starred (${starredCount})` : '★ Starred' },
+    { id: 'AZ', label: 'A–Z' },
+  ];
+
   return (
-    <div data-notes-view="true" className="space-y-5 max-w-2xl mx-auto pb-24">
+    <div data-notes-view="true" className="space-y-4 max-w-2xl mx-auto pb-24">
       {/* Compact Header */}
       <div className="flex items-baseline justify-between gap-2 px-0.5">
         <h2 className="text-base font-black uppercase tracking-wide text-[#FACC15]">
@@ -180,30 +222,60 @@ export const NotesView: React.FC<NotesViewProps> = ({
         </button>
       </form>
 
-      {/* 2. Single Search Bar */}
-      <div className="relative">
-        <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-        <input
-          id="notes-search-input"
-          data-notes-search="true"
-          type="text"
-          autoComplete="off"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search notes by keyword or customer..."
-          className="w-full min-h-[42px] bg-[var(--editor-muted-card-bg)] border border-[var(--editor-muted-card-border)] focus:border-[#FACC15] text-[var(--text)] placeholder:text-[var(--text-muted)] rounded-xl pl-10 pr-9 py-2 text-sm outline-none"
-        />
-        {search && (
-          <button
-            type="button"
-            data-notes-search-clear="true"
-            aria-label="Clear search"
-            onClick={() => setSearch('')}
-            className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-white/10 flex items-center justify-center cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        )}
+      {/* 2. Search Bar + Compact Filter/Sort Row (All | ★ Starred | A–Z) */}
+      <div className="space-y-2">
+        <div className="relative">
+          <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            id="notes-search-input"
+            data-notes-search="true"
+            type="text"
+            autoComplete="off"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search notes by keyword or customer..."
+            className="w-full min-h-[42px] bg-[var(--editor-muted-card-bg)] border border-[var(--editor-muted-card-border)] focus:border-[#FACC15] text-[var(--text)] placeholder:text-[var(--text-muted)] rounded-xl pl-10 pr-9 py-2 text-sm outline-none"
+          />
+          {search && (
+            <button
+              type="button"
+              data-notes-search-clear="true"
+              aria-label="Clear search"
+              onClick={() => setSearch('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-white/10 flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        {/* Compact Single-Row Filter/Sort Pills */}
+        <div
+          data-notes-filter-bar="true"
+          className="flex items-center gap-1.5"
+          role="group"
+          aria-label="Filter and sort notes"
+        >
+          {filterPills.map((pill) => {
+            const active = filterMode === pill.id;
+            return (
+              <button
+                key={pill.id}
+                type="button"
+                data-notes-filter={pill.id}
+                aria-pressed={active}
+                onClick={() => setFilterMode(pill.id)}
+                className={`min-h-[34px] px-3.5 py-1.5 rounded-full text-xs font-extrabold transition-all cursor-pointer active:scale-95 whitespace-nowrap ${
+                  active
+                    ? 'bg-[#FACC15] text-[#111111] shadow-xs'
+                    : 'bg-[var(--editor-muted-card-bg)] border border-[var(--editor-muted-card-border)] text-[var(--text-muted)] hover:text-[var(--text)] hover:border-[#FACC15]/45'
+                }`}
+              >
+                {pill.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* 3. Clean Collapsible Note Cards */}
@@ -213,23 +285,29 @@ export const NotesView: React.FC<NotesViewProps> = ({
           className="bg-[var(--editor-muted-card-bg)] border border-dashed border-[var(--editor-muted-card-border)] rounded-2xl p-6 text-center space-y-1"
         >
           <p className="text-sm font-bold text-[var(--text)]">
-            {search.trim() ? 'No matching notes' : 'No notes yet'}
+            {filterMode === 'STARRED'
+              ? 'No starred notes yet'
+              : search.trim()
+                ? 'No matching notes'
+                : 'No notes yet'}
           </p>
           <p className="text-xs text-[var(--text-muted)]">
-            {search.trim()
-              ? 'Try a different keyword or customer name.'
-              : 'Type a quick note above and tap Save Note.'}
+            {filterMode === 'STARRED'
+              ? 'Tap the star icon on any note to pin it to the top.'
+              : search.trim()
+                ? 'Try a different keyword or customer name.'
+                : 'Type a quick note above and tap Save Note.'}
           </p>
         </div>
       ) : (
         <div data-notes-list="true" className="space-y-2.5">
           {filteredNotes.map((note) => {
             const isExpanded = expandedId === note.id;
+            const isStarred = Boolean(note.pinned);
             const linkedCustomerName = note.linkedCustomerId
               ? customerById.get(note.linkedCustomerId)?.name || ''
               : '';
-            const rawTitle = (note.title || '').trim();
-            const displayTitle = rawTitle || linkedCustomerName || note.date || 'Field Note';
+            const displayTitle = getNoteDisplayTitle(note);
             const showCustomerSuffix =
               Boolean(linkedCustomerName) &&
               !displayTitle.toLowerCase().includes(linkedCustomerName.toLowerCase());
@@ -240,20 +318,42 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 key={note.id}
                 data-note-card={note.id}
                 data-note-expanded={isExpanded ? 'true' : 'false'}
+                data-note-starred={isStarred ? 'true' : 'false'}
                 className={`bg-[var(--editor-room-card-bg)] border rounded-xl overflow-hidden transition-colors ${
                   isExpanded
                     ? 'border-[#FACC15]/60'
-                    : 'border-[var(--editor-room-card-border)] hover:border-[#FACC15]/40'
+                    : isStarred
+                      ? 'border-[#FACC15]/40'
+                      : 'border-[var(--editor-room-card-border)] hover:border-[#FACC15]/40'
                 }`}
               >
                 {/* Collapsed Summary Header */}
-                <div className="flex items-start gap-1 pr-2">
+                <div className="flex items-start gap-1 pl-1.5 pr-2">
+                  {/* One-tap Star / Pin Button */}
+                  <button
+                    type="button"
+                    data-note-star={note.id}
+                    aria-pressed={isStarred}
+                    aria-label={isStarred ? `Unstar ${displayTitle}` : `Star ${displayTitle}`}
+                    title={isStarred ? 'Unstar note' : 'Star & pin to top'}
+                    onClick={(e) => handleStarClick(e, note.id)}
+                    className={`mt-2 w-8 h-8 rounded-lg flex items-center justify-center shrink-0 cursor-pointer active:scale-90 transition-colors ${
+                      isStarred
+                        ? 'text-[#FACC15] hover:bg-[#FACC15]/10'
+                        : 'text-[var(--text-muted)]/70 hover:text-[#FACC15] hover:bg-white/[0.05]'
+                    }`}
+                  >
+                    <Star
+                      className={`w-4 h-4 ${isStarred ? 'fill-[#FACC15] text-[#FACC15]' : ''}`}
+                    />
+                  </button>
+
                   <button
                     type="button"
                     data-note-card-header={note.id}
                     aria-expanded={isExpanded}
                     onClick={() => handleToggleExpand(note)}
-                    className="flex-1 min-w-0 px-3.5 py-3 text-left hover:bg-white/[0.03] transition-colors cursor-pointer"
+                    className="flex-1 min-w-0 px-1.5 py-3 text-left hover:bg-white/[0.03] transition-colors cursor-pointer"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span

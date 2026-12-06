@@ -3229,6 +3229,7 @@ export default function App() {
             customers={customers}
             onCreateNote={handleCreateQuickNote}
             onUpdateNote={handleUpdateInlineNote}
+            onToggleStarNote={handleTogglePinNote}
             onDeleteNote={handleDeleteNoteDirect}
           />
         )}

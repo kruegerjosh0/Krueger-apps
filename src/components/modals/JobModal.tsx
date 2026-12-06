@@ -1459,6 +1459,7 @@ export const JobModal: React.FC<JobModalProps> = ({
         actualMaterialsPaid.trim() === ''
           ? undefined
           : Math.max(0, Math.round((parseFloat(actualMaterialsPaid) || 0) * 100) / 100),
+      taxIncluded: job?.taxIncluded,
       schedDate,
       schedEndDate,
       clientSig,
@@ -2410,6 +2411,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                         <option value="SCHEDULED">Scheduled</option>
                         <option value="ACTIVE">Active</option>
                         <option value="COMPLETED">Complete / Paid</option>
+                        <option value="ARCHIVED">Archived / Not Paid</option>
                       </select>
                     </div>
 

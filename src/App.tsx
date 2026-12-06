@@ -3427,6 +3427,9 @@ export default function App() {
             const nextJobs = (targetCust.jobs || []).map((j) => {
               if (j.id !== jobId) return j;
               const nextJob = { ...j };
+              if ('taxIncluded' in patch && typeof patch.taxIncluded === 'boolean') {
+                nextJob.taxIncluded = patch.taxIncluded;
+              }
               if ('actualMaterialsPaid' in patch) {
                 nextJob.actualMaterialsPaid =
                   patch.actualMaterialsPaid === null || patch.actualMaterialsPaid === undefined

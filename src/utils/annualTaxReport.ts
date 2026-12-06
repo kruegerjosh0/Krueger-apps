@@ -3,7 +3,10 @@ import {
   computeSnapshotTotals,
   getEstimateSnapshot,
   getFinalBillSnapshot,
+  isJobArchivedOrDeclined,
   isJobCompletedOrPaid,
+  normalizePipelineStage,
+  PIPELINE_STAGE_META,
   resolveJobScheduledDate,
 } from './projectHelpers';
 import { estimateDriveFromBase, resolveApproxWisconsinCoords } from './mapHelpers';
@@ -46,6 +49,11 @@ export interface AnnualTaxJobRow {
   cityOrAddress: string;
   jobTitle: string;
   status: string;
+  statusLabel: string;
+  isCompletedOrPaid: boolean;
+  isArchived: boolean;
+  /** Whether this job is checked/included in the tax summary & Annual Tax PDF */
+  taxIncluded: boolean;
   grossPaid: number;
   /** Out-of-pocket paint & materials paid at stores (null if not yet entered) */
   actualMaterialsPaid: number | null;
@@ -81,7 +89,7 @@ export interface AnnualTaxReportData {
   year: number;
   totalCompletedJobs: number;
   grossRevenue: number;
-  /** Sum of per-job Actual Paint & Materials Paid ($) */
+  /** Sum of per-job Actual Paint & Materials Paid ($) for checked/included jobs */
   jobLoggedMaterialsTotal: number;
   /** Optional annual Sherwin-Williams / supplier statement total override */
   supplierStatementOverride: number | null;
@@ -97,7 +105,10 @@ export interface AnnualTaxReportData {
   estMileageDeduction: number;
   netProfitAfterMileage: number;
   months: AnnualTaxMonthRow[];
+  /** Strictly the checked/included jobs printed in the Annual Tax PDF and summed in totals */
   jobs: AnnualTaxJobRow[];
+  /** All jobs in the selected tax year (checked & unchecked) for the Tax Checklist UI */
+  allYearJobs: AnnualTaxJobRow[];
   standaloneMileageTrips: MileageEntry[];
 }
 
@@ -174,8 +185,22 @@ function resolveCanonicalJobTaxDateIso(job: JobProject, customer: Customer): str
   return normalizeToIsoDate(customer.createdAt);
 }
 
-function isJobIncludedInTaxReport(job: JobProject, customer: Customer): boolean {
-  if (isJobCompletedOrPaid(job.status) || isJobCompletedOrPaid(customer.statusOverride)) {
+export function resolveJobTaxIncluded(job: JobProject, customer: Customer): boolean {
+  if (typeof job.taxIncluded === 'boolean') {
+    return job.taxIncluded;
+  }
+  const folderArchived =
+    Boolean(customer.statusOverride) &&
+    customer.statusOverride !== 'AUTO' &&
+    isJobArchivedOrDeclined(customer.statusOverride);
+  if (isJobArchivedOrDeclined(job.status) || folderArchived) {
+    return false;
+  }
+  const folderCompleted =
+    Boolean(customer.statusOverride) &&
+    customer.statusOverride !== 'AUTO' &&
+    isJobCompletedOrPaid(customer.statusOverride);
+  if (isJobCompletedOrPaid(job.status) || folderCompleted) {
     return true;
   }
   if (job.finalBill) return true;
@@ -224,6 +249,9 @@ export function getAvailableTaxYears(
  * paint & materials spend (never customer-billed $70/$75/gal estimate rates),
  * optional Year-End Supplier Statement override, sundries, and accurate
  * business mileage (Round-Trip Miles × Job Days/Trips from 2119 Barton Ave).
+ *
+ * `allYearJobs` contains every job from the selected tax year for the interactive
+ * Tax Checklist; `jobs` and all report totals include strictly checked jobs.
  */
 export function buildAnnualTaxReport(
   year: number,
@@ -272,21 +300,39 @@ export function buildAnnualTaxReport(
     }
   });
 
-  const jobs: AnnualTaxJobRow[] = [];
+  const allYearJobs: AnnualTaxJobRow[] = [];
 
   customers.forEach((c) => {
-    (c.jobs || []).forEach((j) => {
-      if (!isJobIncludedInTaxReport(j, c)) return;
+    const folderArchived =
+      Boolean(c.statusOverride) &&
+      c.statusOverride !== 'AUTO' &&
+      isJobArchivedOrDeclined(c.statusOverride);
+    const folderCompleted =
+      Boolean(c.statusOverride) &&
+      c.statusOverride !== 'AUTO' &&
+      isJobCompletedOrPaid(c.statusOverride);
 
+    (c.jobs || []).forEach((j) => {
       const dateIso = resolveCanonicalJobTaxDateIso(j, c);
       if (!dateIso || !dateIso.startsWith(yearPrefix)) return;
+
+      const isArchived = isJobArchivedOrDeclined(j.status) || folderArchived;
+      const isCompletedOrPaid =
+        !isArchived && (isJobCompletedOrPaid(j.status) || folderCompleted);
+      const effectiveStage = isArchived
+        ? 'ARCHIVED'
+        : isCompletedOrPaid
+          ? 'COMPLETED'
+          : normalizePipelineStage(j.status);
+      const statusLabel = PIPELINE_STAGE_META[effectiveStage].shortLabel;
+      const taxIncluded = resolveJobTaxIncluded(j, c);
 
       const monthIdx = Math.max(0, Math.min(11, parseInt(dateIso.slice(5, 7), 10) - 1 || 0));
       const snap = getFinalBillSnapshot(j, constants) || getEstimateSnapshot(j, constants);
       const totals = computeSnapshotTotals(snap, constants);
 
       const grossPaid =
-        totals.totalPaid > 0 && !isJobCompletedOrPaid(j.status)
+        totals.totalPaid > 0 && !isCompletedOrPaid
           ? Math.round(totals.totalPaid)
           : Math.round(totals.grossTotal);
 
@@ -305,7 +351,7 @@ export function buildAnnualTaxReport(
       const repairsCost = Math.round(totals.repairLaborTotal || 0);
       const workDays = Math.max(1, Number(j.workDays) || 1);
 
-      // Always mark linked mileage entries as matched so they are never double-counted
+      // Always mark linked mileage entries as matched so unchecked jobs never leak mileage into standalone trips
       const jobKey = `${c.id}:${j.id}`;
       const linkedTrips = mileageByJobKey.get(jobKey) || [];
       linkedTrips.forEach((t) => matchedMileageIds.add(t.id));
@@ -342,7 +388,7 @@ export function buildAnnualTaxReport(
       singleRoundTripMiles = Math.round(singleRoundTripMiles * 10) / 10;
       roundTripMiles = Math.round(roundTripMiles * 10) / 10;
 
-      jobs.push({
+      allYearJobs.push({
         jobId: j.id,
         customerId: c.id,
         dateIso,
@@ -351,6 +397,10 @@ export function buildAnnualTaxReport(
         cityOrAddress: (c.address || 'West Bend Area, WI').trim(),
         jobTitle: (j.title || 'Painting Project').trim(),
         status: j.status,
+        statusLabel,
+        isCompletedOrPaid,
+        isArchived,
+        taxIncluded,
         grossPaid,
         actualMaterialsPaid,
         hasActualMaterials,
@@ -365,12 +415,34 @@ export function buildAnnualTaxReport(
     });
   });
 
-  jobs.sort((a, b) => a.dateIso.localeCompare(b.dateIso) || a.jobId - b.jobId);
+  // Sort checklist: checked/included jobs first (by date), then unchecked/archived jobs (by date)
+  allYearJobs.sort(
+    (a, b) =>
+      Number(b.taxIncluded) - Number(a.taxIncluded) ||
+      a.dateIso.localeCompare(b.dateIso) ||
+      a.jobId - b.jobId
+  );
 
-  // Additional logged business mileage trips in this tax year not already accounted for by a job row
+  // Strictly checked jobs are summed into totals and printed on the Annual Tax PDF
+  const jobs = allYearJobs
+    .filter((row) => row.taxIncluded)
+    .sort((a, b) => a.dateIso.localeCompare(b.dateIso) || a.jobId - b.jobId);
+
+  // Identify customers whose jobs for this year are ALL unchecked so their standalone trips are also excluded
+  const includedCustomerIds = new Set<number>(jobs.map((r) => r.customerId));
+  const yearCustomerIds = new Set<number>(allYearJobs.map((r) => r.customerId));
+  const excludedCustomerIds = new Set<number>();
+  yearCustomerIds.forEach((cid) => {
+    if (!includedCustomerIds.has(cid)) {
+      excludedCustomerIds.add(cid);
+    }
+  });
+
+  // Additional logged business mileage trips in this tax year not tied to excluded customers or already accounted for
   const standaloneMileageTrips: MileageEntry[] = [];
   mileage.forEach((m) => {
     if (matchedMileageIds.has(m.id)) return;
+    if (typeof m.customerId === 'number' && excludedCustomerIds.has(m.customerId)) return;
     const iso = normalizeToIsoDate(m.date);
     if (!iso || !iso.startsWith(yearPrefix)) return;
     if ((Number(m.miles) || 0) <= 0) return;
@@ -452,6 +524,7 @@ export function buildAnnualTaxReport(
     netProfitAfterMileage,
     months,
     jobs,
+    allYearJobs,
     standaloneMileageTrips,
   };
 }

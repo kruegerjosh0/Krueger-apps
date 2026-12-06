@@ -379,6 +379,7 @@ export const FolderViewModal: React.FC<FolderViewModalProps> = ({
               </label>
               <select
                 autoComplete="off"
+                data-folder-status-select="true"
                 value={statusOverride}
                 onChange={(e) => saveProfileChanges('statusOverride', e.target.value)}
                 className="w-full bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] rounded-lg px-3 py-2 text-xs outline-none"
@@ -388,6 +389,7 @@ export const FolderViewModal: React.FC<FolderViewModalProps> = ({
                 <option value="SCHEDULED">Scheduled</option>
                 <option value="PENDING">Pending</option>
                 <option value="COMPLETED">Complete / Paid</option>
+                <option value="ARCHIVED">Archived / Not Paid</option>
               </select>
             </div>
 

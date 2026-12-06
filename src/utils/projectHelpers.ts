@@ -461,7 +461,7 @@ export function getSurfaceRepairPresetsForJobType(jobType: JobSurfaceType) {
   );
 }
 
-export type PipelineStage = 'ACTIVE' | 'SCHEDULED' | 'PENDING' | 'COMPLETED';
+export type PipelineStage = 'ACTIVE' | 'SCHEDULED' | 'PENDING' | 'COMPLETED' | 'ARCHIVED';
 
 export const PIPELINE_STAGE_META: Record<
   PipelineStage,
@@ -501,7 +501,28 @@ export const PIPELINE_STAGE_META: Record<
     textColor: '#0c1926',
     icon: '✅',
   },
+  ARCHIVED: {
+    label: 'Archived / Not Paid',
+    shortLabel: 'Archived / Not Paid',
+    color: '#64748b',
+    textColor: '#f8fafc',
+    icon: '🗄️',
+  },
 };
+
+export function isJobArchivedOrDeclined(rawStatus?: string | null): boolean {
+  const upper = (rawStatus || '').trim().toUpperCase().replace(/\s+/g, ' ');
+  return (
+    upper === 'ARCHIVE' ||
+    upper === 'ARCHIVED' ||
+    upper === 'ARCHIVED / NOT PAID' ||
+    upper === 'ARCHIVED/NOT PAID' ||
+    upper === 'ARCHIVED / DID NOT CLOSE' ||
+    upper === 'DID NOT CLOSE' ||
+    upper === 'NOT PAID' ||
+    upper === 'DECLINED'
+  );
+}
 
 export function isJobCompletedOrPaid(rawStatus?: string | null): boolean {
   const upper = (rawStatus || '').trim().toUpperCase().replace(/\s+/g, ' ');
@@ -512,9 +533,7 @@ export function isJobCompletedOrPaid(rawStatus?: string | null): boolean {
     upper === 'COMPLETE / PAID' ||
     upper === 'COMPLETE/PAID' ||
     upper === 'COMPLETED / PAID' ||
-    upper === 'COMPLETED/PAID' ||
-    upper === 'ARCHIVE' ||
-    upper === 'DECLINED'
+    upper === 'COMPLETED/PAID'
   );
 }
 
@@ -522,6 +541,7 @@ export function normalizePipelineStage(rawStatus?: string | null): PipelineStage
   const upper = (rawStatus || '').trim().toUpperCase().replace(/\s+/g, ' ');
   if (upper === 'ACTIVE') return 'ACTIVE';
   if (upper === 'SCHEDULED') return 'SCHEDULED';
+  if (isJobArchivedOrDeclined(upper)) return 'ARCHIVED';
   if (isJobCompletedOrPaid(upper) || upper === 'OTHER') {
     return 'COMPLETED';
   }
@@ -587,9 +607,9 @@ export function resolveEarliestCustomerScheduledDate(
     candidates.push({ schedDate: raw, sortMs: ms, job });
   };
 
-  // 1. Inspect every non-completed child in customer.jobs[]
+  // 1. Inspect every active/open child in customer.jobs[]
   (customer.jobs || []).forEach((j) => {
-    if (isJobCompletedOrPaid(j.status)) return;
+    if (isJobCompletedOrPaid(j.status) || isJobArchivedOrDeclined(j.status)) return;
     const jobDate = extractRecordScheduledDate(j);
     if (jobDate) pushCandidate(jobDate, j);
   });
@@ -598,7 +618,7 @@ export function resolveEarliestCustomerScheduledDate(
   const legacyCust = customer as any;
   if (Array.isArray(legacyCust.projects)) {
     legacyCust.projects.forEach((p: any) => {
-      if (p && !isJobCompletedOrPaid(p.status)) {
+      if (p && !isJobCompletedOrPaid(p.status) && !isJobArchivedOrDeclined(p.status)) {
         const d = extractRecordScheduledDate(p);
         if (d) pushCandidate(d);
       }
@@ -606,7 +626,7 @@ export function resolveEarliestCustomerScheduledDate(
   }
   if (Array.isArray(legacyCust.estimates)) {
     legacyCust.estimates.forEach((est: any) => {
-      if (est && !isJobCompletedOrPaid(est.status)) {
+      if (est && !isJobCompletedOrPaid(est.status) && !isJobArchivedOrDeclined(est.status)) {
         const d = extractRecordScheduledDate(est);
         if (d) pushCandidate(d);
       }
@@ -647,9 +667,10 @@ export function syncCustomerScheduledDates(
         scheduledDate: jobDate,
       };
     }
-    // If a non-completed job is marked SCHEDULED with no date, inherit customer-level scheduled date if available
+    // If a non-completed/non-archived job is marked SCHEDULED with no date, inherit customer-level scheduled date if available
     if (
       !isJobCompletedOrPaid(j.status) &&
+      !isJobArchivedOrDeclined(j.status) &&
       normalizePipelineStage(j.status) === 'SCHEDULED' &&
       custLevelDate
     ) {
@@ -667,10 +688,10 @@ export function syncCustomerScheduledDates(
     };
   });
 
-  // Compute earliest valid scheduled date across non-completed jobs (or retain customer-level date if no jobs have one)
+  // Compute earliest valid scheduled date across open jobs (or retain customer-level date if no jobs have one)
   const datedJobDates: Array<{ date: string; ms: number }> = [];
   syncedJobs.forEach((j) => {
-    if (isJobCompletedOrPaid(j.status)) return;
+    if (isJobCompletedOrPaid(j.status) || isJobArchivedOrDeclined(j.status)) return;
     const d = extractRecordScheduledDate(j);
     const ms = parseLocalDateMs(d);
     if (d && ms !== null) datedJobDates.push({ date: d, ms });
@@ -690,9 +711,9 @@ export function syncCustomerScheduledDates(
 }
 
 export function isJobScheduled(job: JobProject, customer?: Customer): boolean {
-  if (isJobCompletedOrPaid(job.status)) return false;
+  if (isJobCompletedOrPaid(job.status) || isJobArchivedOrDeclined(job.status)) return false;
   const stage = normalizePipelineStage(job.status);
-  if (stage === 'COMPLETED') return false;
+  if (stage === 'COMPLETED' || stage === 'ARCHIVED') return false;
   if (stage === 'SCHEDULED') return true;
   if (stage === 'ACTIVE' && Boolean(resolveJobScheduledDate(job, customer))) return true;
   return false;
@@ -700,19 +721,19 @@ export function isJobScheduled(job: JobProject, customer?: Customer): boolean {
 
 /**
  * Strictly determines whether a job should appear in the Scheduled Jobs Quick List
- * and Google Calendar scheduled sync (never includes Complete, Completed, Paid, or Complete / Paid).
+ * and Google Calendar scheduled sync (never includes Complete/Paid or Archived/Not Paid).
  */
 export function isJobEligibleForScheduledList(customer: Customer, job: JobProject): boolean {
-  if (isJobCompletedOrPaid(job.status)) return false;
+  if (isJobCompletedOrPaid(job.status) || isJobArchivedOrDeclined(job.status)) return false;
   if (
     customer.statusOverride &&
     customer.statusOverride !== 'AUTO' &&
-    isJobCompletedOrPaid(customer.statusOverride)
+    (isJobCompletedOrPaid(customer.statusOverride) || isJobArchivedOrDeclined(customer.statusOverride))
   ) {
     return false;
   }
   const jobStage = normalizePipelineStage(job.status);
-  if (jobStage === 'COMPLETED') return false;
+  if (jobStage === 'COMPLETED' || jobStage === 'ARCHIVED') return false;
   const resolvedDate = extractRecordScheduledDate(job);
   if (jobStage === 'SCHEDULED') return true;
   if (jobStage === 'ACTIVE' && Boolean(resolvedDate)) return true;
@@ -749,7 +770,11 @@ export function getCustomerPipelineStage(customer: Customer): PipelineStage {
     return 'PENDING';
   }
 
-  return 'COMPLETED';
+  if (jobs.some((j) => normalizePipelineStage(j.status) === 'COMPLETED')) {
+    return 'COMPLETED';
+  }
+
+  return 'ARCHIVED';
 }
 
 /**

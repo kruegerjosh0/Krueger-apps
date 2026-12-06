@@ -83,6 +83,7 @@ export interface JobProject {
     | 'ACTIVE'
     | 'COMPLETED'
     | 'PAID'
+    | 'ARCHIVED'
     | 'ON HOLD'
     | 'DECLINED'
     | 'OTHER';
@@ -115,6 +116,8 @@ export interface JobProject {
   manualMiles?: boolean;
   /** Private actual out-of-pocket paint & materials paid at stores (never printed on customer PDFs) */
   actualMaterialsPaid?: number;
+  /** Explicit inclusion flag for Annual Tax PDF checklist (undefined = auto default by status) */
+  taxIncluded?: boolean;
   schedDate: string;
   scheduledDate?: string;
   startDate?: string;

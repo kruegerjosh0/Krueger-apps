@@ -37,6 +37,7 @@ function writeSupplierOverride(year: number, value: string) {
 }
 
 export interface JobTaxEditPatch {
+  taxIncluded?: boolean;
   actualMaterialsPaid?: number | null;
   totalMiles?: number;
 }
@@ -78,13 +79,13 @@ export const TaxReportModal: React.FC<TaxReportModalProps> = ({
     Number(constants.irsRate) > 0 ? Number(constants.irsRate) : DEFAULT_IRS_MILEAGE_RATE;
   const [irsRateInput, setIrsRateInput] = useState<string>(() => formatIrsRate(initialIrsRate));
 
-  // Optional Year-End Supplier Statement Override ($) persisted per tax year
+  // Optional Year-End Supplier Statement Total ($) override persisted per tax year
   const [supplierOverrideInput, setSupplierOverrideInput] = useState<string>(
     () => readSupplierOverrides()[String(currentYear)] || ''
   );
 
-  // Collapsible "Review & Edit Completed Jobs (Mileage & Actual Costs)" drawer
-  const [jobsListOpen, setJobsListOpen] = useState<boolean>(false);
+  // "Included Customers & Mileage Checklist" (open by default so every job/customer can be checked/edited immediately)
+  const [checklistOpen, setChecklistOpen] = useState<boolean>(true);
 
   // Local draft strings for smooth inline editing without cursor jumps
   const [jobMaterialDrafts, setJobMaterialDrafts] = useState<Record<string, string>>({});
@@ -145,6 +146,10 @@ export const TaxReportModal: React.FC<TaxReportModalProps> = ({
   const handleSupplierOverrideChange = (raw: string) => {
     setSupplierOverrideInput(raw);
     writeSupplierOverride(selectedYear, raw);
+  };
+
+  const handleToggleJobIncluded = (customerId: number, jobId: number, checked: boolean) => {
+    onUpdateJobTaxFields?.(customerId, jobId, { taxIncluded: checked });
   };
 
   const handleInlineActualMaterialsChange = (customerId: number, jobId: number, raw: string) => {
@@ -290,14 +295,14 @@ export const TaxReportModal: React.FC<TaxReportModalProps> = ({
           </div>
         </div>
 
-        {/* Optional Year-End Supplier Statement Override ($) */}
+        {/* Optional Year-End Supplier Statement Total ($) Override */}
         <div className="bg-[var(--editor-muted-card-bg)] border border-[var(--editor-muted-card-border)] rounded-xl px-3.5 py-2.5 space-y-1.5">
           <div className="flex items-center justify-between gap-2">
             <label
               htmlFor="annual-tax-supplier-override"
               className="text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--text)]"
             >
-              Year-End Supplier Statement Override ($)
+              Year-End Supplier Statement Total ($)
             </label>
             <span
               data-tax-materials-source-badge="true"
@@ -307,7 +312,7 @@ export const TaxReportModal: React.FC<TaxReportModalProps> = ({
                   : 'bg-[var(--bg)] text-[var(--text-muted)] border-[var(--border)]'
               }`}
             >
-              {report.usingSupplierOverride ? 'Override Active' : 'Using Per-Job Actual'}
+              {report.usingSupplierOverride ? 'Override Active' : 'Using Checked Jobs'}
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -341,15 +346,15 @@ export const TaxReportModal: React.FC<TaxReportModalProps> = ({
             )}
           </div>
           <p className="text-[10px] text-[var(--text-muted)] leading-snug">
-            Leave blank to sum each job&apos;s <strong className="text-[var(--text)]">Actual Paint &amp; Materials Paid</strong> ({fmtMoney(report.jobLoggedMaterialsTotal)} logged), or enter your annual Sherwin-Williams statement total directly.
+            Leave blank to sum checked jobs&apos; <strong className="text-[var(--text)]">Actual Materials Paid</strong> ({fmtMoney(report.jobLoggedMaterialsTotal)} logged), or enter your annual Sherwin-Williams statement total directly.
           </p>
         </div>
 
-        {/* Live Annual Totals Preview (6 Key Metrics) */}
+        {/* Live Annual Totals Preview (6 Key Metrics — Checked Customers Only) */}
         <div className="grid grid-cols-2 gap-2.5">
           <div className="bg-[var(--editor-room-card-bg)] border border-[var(--editor-room-card-border)] rounded-xl p-3">
             <span className="text-[9.5px] uppercase font-extrabold tracking-wider text-[var(--text-muted)] block">
-              Completed Jobs
+              Included Jobs
             </span>
             <div
               data-tax-completed-jobs="true"
@@ -432,48 +437,52 @@ export const TaxReportModal: React.FC<TaxReportModalProps> = ({
           </div>
         </div>
 
-        {/* Collapsible Per-Job Quick Editor: Review & Edit Completed Jobs (Mileage & Actual Costs) */}
+        {/* Included Customers & Mileage Checklist (Checkboxes + Inline Mileage & Actual Materials Editor) */}
         <div
           data-tax-jobs-accordion="true"
+          data-tax-checklist="true"
           className="bg-[var(--editor-muted-card-bg)] border border-[var(--editor-muted-card-border)] rounded-xl overflow-hidden"
         >
           <button
             type="button"
             data-tax-jobs-accordion-toggle="true"
-            onClick={() => setJobsListOpen((prev) => !prev)}
+            onClick={() => setChecklistOpen((prev) => !prev)}
             className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[var(--surface-subtle)]/60 transition-colors"
           >
             <div className="min-w-0">
               <span className="text-xs font-black text-[var(--text)] block leading-snug">
-                Review &amp; Edit Completed Jobs (Mileage &amp; Actual Costs)
+                Included Customers &amp; Mileage Checklist ({selectedYear})
               </span>
               <span className="text-[10px] text-[var(--text-muted)]">
-                Quickly update any job&apos;s actual store spend or total miles before exporting
+                Check/uncheck jobs for taxes and edit Business Miles or Actual Materials inline
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)] text-[#FACC15] tabular-nums">
-                {report.jobs.length} {report.jobs.length === 1 ? 'job' : 'jobs'}
+              <span
+                data-tax-checklist-count="true"
+                className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)] text-[#FACC15] tabular-nums"
+              >
+                {report.jobs.length} / {report.allYearJobs.length}
               </span>
               <ChevronDown
                 className={`w-4 h-4 text-[var(--text-muted)] transition-transform ${
-                  jobsListOpen ? 'rotate-180' : ''
+                  checklistOpen ? 'rotate-180' : ''
                 }`}
               />
             </div>
           </button>
 
-          {jobsListOpen && (
+          {checklistOpen && (
             <div
               data-tax-jobs-list="true"
-              className="border-t border-[var(--editor-muted-card-border)] p-2.5 space-y-2 max-h-[300px] overflow-y-auto bg-[var(--bg)]/40"
+              className="border-t border-[var(--editor-muted-card-border)] p-2.5 space-y-2 max-h-[340px] overflow-y-auto bg-[var(--bg)]/40"
             >
-              {report.jobs.length === 0 ? (
+              {report.allYearJobs.length === 0 ? (
                 <p className="text-xs text-[var(--text-muted)] text-center py-4">
-                  No completed jobs logged for {selectedYear} yet.
+                  No jobs recorded for {selectedYear} yet.
                 </p>
               ) : (
-                report.jobs.map((row) => {
+                report.allYearJobs.map((row) => {
                   const rowKey = `${row.customerId}:${row.jobId}`;
                   const matValue =
                     rowKey in jobMaterialDrafts
@@ -490,34 +499,102 @@ export const TaxReportModal: React.FC<TaxReportModalProps> = ({
                     <div
                       key={rowKey}
                       data-tax-job-row={row.jobId}
-                      className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-2.5 space-y-2"
+                      data-tax-job-included={row.taxIncluded ? 'true' : 'false'}
+                      className={`border rounded-xl p-2.5 space-y-2 transition-opacity ${
+                        row.taxIncluded
+                          ? 'bg-[var(--surface)] border-[var(--border)]'
+                          : 'bg-[var(--surface)]/50 border-[var(--border)]/60 opacity-65'
+                      }`}
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-xs font-black text-[var(--text)] truncate">
-                            {row.customerName}
+                      {/* Top Row: Include Checkbox + Customer Name / Status + Gross Paid */}
+                      <div className="flex items-start gap-2.5">
+                        <label
+                          className="pt-0.5 shrink-0 cursor-pointer flex items-center"
+                          title={row.taxIncluded ? 'Included in Annual Tax Report' : 'Excluded from Annual Tax Report'}
+                        >
+                          <input
+                            type="checkbox"
+                            data-tax-job-checkbox={row.jobId}
+                            checked={row.taxIncluded}
+                            onChange={(e) =>
+                              handleToggleJobIncluded(row.customerId, row.jobId, e.target.checked)
+                            }
+                            className="w-4 h-4 accent-[#FACC15] rounded cursor-pointer"
+                          />
+                        </label>
+
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-xs font-black text-[var(--text)] truncate">
+                              {row.customerName}
+                            </span>
+                            <span
+                              className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded ${
+                                row.isArchived
+                                  ? 'bg-slate-600/30 text-slate-300 border border-slate-500/40'
+                                  : row.isCompletedOrPaid
+                                    ? 'bg-sky-500/20 text-sky-300 border border-sky-400/40'
+                                    : 'bg-amber-500/15 text-amber-300 border border-amber-400/35'
+                              }`}
+                            >
+                              {row.statusLabel}
+                            </span>
                           </div>
-                          <div className="text-[10px] text-[var(--text-muted)] truncate">
+                          <div className="text-[10px] text-[var(--text-muted)] truncate mt-0.5">
                             {fmtShortDate(row.dateIso)} • {row.jobTitle}
                           </div>
                         </div>
+
                         <div className="text-right shrink-0">
                           <span className="text-[9px] uppercase font-bold text-[var(--text-muted)] block">
-                            Gross Paid
+                            {row.taxIncluded ? 'Gross Paid' : 'Excluded'}
                           </span>
-                          <span className="text-xs font-black text-[#34D399] tabular-nums">
+                          <span
+                            className={`text-xs font-black tabular-nums ${
+                              row.taxIncluded
+                                ? 'text-[#34D399]'
+                                : 'text-[var(--text-muted)] line-through'
+                            }`}
+                          >
                             {fmtMoney(row.grossPaid)}
                           </span>
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2">
+                      {/* Inline Editable Business Miles & Actual Materials Paid ($) */}
+                      <div className="grid grid-cols-2 gap-2 pl-6">
+                        <div>
+                          <label
+                            htmlFor={`tax-miles-${row.jobId}`}
+                            className="text-[9px] uppercase font-bold text-[var(--text-muted)] block mb-0.5"
+                          >
+                            Business Miles
+                          </label>
+                          <input
+                            id={`tax-miles-${row.jobId}`}
+                            data-tax-job-miles={row.jobId}
+                            type="number"
+                            step="0.5"
+                            min="0"
+                            inputMode="decimal"
+                            value={milesValue}
+                            onChange={(e) =>
+                              handleInlineTotalMilesChange(
+                                row.customerId,
+                                row.jobId,
+                                e.target.value
+                              )
+                            }
+                            placeholder="0"
+                            className="w-full min-h-[34px] bg-[var(--bg)] border border-[var(--border)] focus:border-[#38BDF8] text-[var(--text)] rounded-lg px-2 py-1 text-xs font-bold tabular-nums outline-none"
+                          />
+                        </div>
                         <div>
                           <label
                             htmlFor={`tax-mat-${row.jobId}`}
                             className="text-[9px] uppercase font-bold text-[var(--text-muted)] block mb-0.5"
                           >
-                            Actual Materials ($)
+                            Actual Materials Paid ($)
                           </label>
                           <div className="relative">
                             <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[11px] font-bold text-[var(--text-muted)]">
@@ -543,32 +620,6 @@ export const TaxReportModal: React.FC<TaxReportModalProps> = ({
                             />
                           </div>
                         </div>
-                        <div>
-                          <label
-                            htmlFor={`tax-miles-${row.jobId}`}
-                            className="text-[9px] uppercase font-bold text-[var(--text-muted)] block mb-0.5"
-                          >
-                            Total Miles
-                          </label>
-                          <input
-                            id={`tax-miles-${row.jobId}`}
-                            data-tax-job-miles={row.jobId}
-                            type="number"
-                            step="0.5"
-                            min="0"
-                            inputMode="decimal"
-                            value={milesValue}
-                            onChange={(e) =>
-                              handleInlineTotalMilesChange(
-                                row.customerId,
-                                row.jobId,
-                                e.target.value
-                              )
-                            }
-                            placeholder="0"
-                            className="w-full min-h-[34px] bg-[var(--bg)] border border-[var(--border)] focus:border-[#38BDF8] text-[var(--text)] rounded-lg px-2 py-1 text-xs font-bold tabular-nums outline-none"
-                          />
-                        </div>
                       </div>
                     </div>
                   );
@@ -580,7 +631,7 @@ export const TaxReportModal: React.FC<TaxReportModalProps> = ({
 
         {/* Origin Footnote */}
         <p className="text-[10.5px] text-[var(--text-muted)] leading-relaxed px-0.5">
-          Origin: <strong className="text-[var(--text)]">{TAX_MILEAGE_ORIGIN}</strong> • Paint &amp; Materials uses actual out-of-pocket store spend (never customer-billed $70/$75/gal rates).
+          Origin: <strong className="text-[var(--text)]">{TAX_MILEAGE_ORIGIN}</strong> • Only checked customers are included in totals and the downloaded Annual Tax PDF.
         </p>
 
         {/* Single Primary Download Button */}

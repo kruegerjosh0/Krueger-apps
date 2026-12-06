@@ -6,6 +6,7 @@ import {
   getCustomerPipelineStage,
   isJobEligibleForScheduledList,
   isJobCompletedOrPaid,
+  isJobArchivedOrDeclined,
   parseLocalDateMs,
   formatScheduledDate,
   getLocalTodayIso,
@@ -51,13 +52,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [selectedFilter, setSelectedFilter] = useState<'ALL' | PipelineStage>('ALL');
   const folderListRef = useRef<HTMLDivElement | null>(null);
 
-  // Active & Scheduled open by default; Pending & Complete / Paid collapsed by default
+  // Active & Scheduled open by default; Pending, Complete / Paid, & Archived collapsed by default
   const [folderOpenState, setFolderOpenState] = useState<Record<string, boolean>>({
     pinned: true,
     active: true,
     scheduled: true,
     pending: false,
     completed: false,
+    archived: false,
   });
 
   const todayStr = getLocalTodayIso();
@@ -85,61 +87,66 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return resolveEarliestCustomerScheduledDate(c).schedDate;
   };
 
-  // Group filtered customers into the 4 clean pipeline stages + independent Pinned list
-  const { pinnedCusts, activeCusts, scheduledCusts, pendingCusts, completedCusts } = useMemo(() => {
-    const pinned: Customer[] = [];
-    const active: Customer[] = [];
-    const scheduled: Customer[] = [];
-    const pending: Customer[] = [];
-    const completed: Customer[] = [];
+  // Group filtered customers into clean pipeline stages + independent Pinned list
+  const { pinnedCusts, activeCusts, scheduledCusts, pendingCusts, completedCusts, archivedCusts } =
+    useMemo(() => {
+      const pinned: Customer[] = [];
+      const active: Customer[] = [];
+      const scheduled: Customer[] = [];
+      const pending: Customer[] = [];
+      const completed: Customer[] = [];
+      const archived: Customer[] = [];
 
-    filtered.forEach((c) => {
-      if (c.isPinned) {
-        pinned.push(c);
-      }
+      filtered.forEach((c) => {
+        if (c.isPinned) {
+          pinned.push(c);
+        }
 
-      const stage = getCustomerPipelineStage(c);
-      if (stage === 'ACTIVE') active.push(c);
-      else if (stage === 'SCHEDULED') scheduled.push(c);
-      else if (stage === 'PENDING') pending.push(c);
-      else completed.push(c);
-    });
+        const stage = getCustomerPipelineStage(c);
+        if (stage === 'ACTIVE') active.push(c);
+        else if (stage === 'SCHEDULED') scheduled.push(c);
+        else if (stage === 'PENDING') pending.push(c);
+        else if (stage === 'ARCHIVED') archived.push(c);
+        else completed.push(c);
+      });
 
-    // Prioritize pinned customers first, then most recently active
-    const sortPinnedThenActive = (a: Customer, b: Customer) => {
-      if (Boolean(a.isPinned) !== Boolean(b.isPinned)) {
-        return a.isPinned ? -1 : 1;
-      }
-      return (b.lastActive || 0) - (a.lastActive || 0);
-    };
+      // Prioritize pinned customers first, then most recently active
+      const sortPinnedThenActive = (a: Customer, b: Customer) => {
+        if (Boolean(a.isPinned) !== Boolean(b.isPinned)) {
+          return a.isPinned ? -1 : 1;
+        }
+        return (b.lastActive || 0) - (a.lastActive || 0);
+      };
 
-    // For Scheduled folder: pinned first, then soonest scheduled date chronologically
-    const sortScheduledFolder = (a: Customer, b: Customer) => {
-      if (Boolean(a.isPinned) !== Boolean(b.isPinned)) {
-        return a.isPinned ? -1 : 1;
-      }
-      const msA = parseLocalDateMs(getCustomerNextSchedDate(a));
-      const msB = parseLocalDateMs(getCustomerNextSchedDate(b));
-      if (msA !== null && msB !== null && msA !== msB) return msA - msB;
-      if (msA !== null && msB === null) return -1;
-      if (msA === null && msB !== null) return 1;
-      return (b.lastActive || 0) - (a.lastActive || 0);
-    };
+      // For Scheduled folder: pinned first, then soonest scheduled date chronologically
+      const sortScheduledFolder = (a: Customer, b: Customer) => {
+        if (Boolean(a.isPinned) !== Boolean(b.isPinned)) {
+          return a.isPinned ? -1 : 1;
+        }
+        const msA = parseLocalDateMs(getCustomerNextSchedDate(a));
+        const msB = parseLocalDateMs(getCustomerNextSchedDate(b));
+        if (msA !== null && msB !== null && msA !== msB) return msA - msB;
+        if (msA !== null && msB === null) return -1;
+        if (msA === null && msB !== null) return 1;
+        return (b.lastActive || 0) - (a.lastActive || 0);
+      };
 
-    pinned.sort((a, b) => (b.lastActive || 0) - (a.lastActive || 0));
-    active.sort(sortPinnedThenActive);
-    scheduled.sort(sortScheduledFolder);
-    pending.sort(sortPinnedThenActive);
-    completed.sort(sortPinnedThenActive);
+      pinned.sort((a, b) => (b.lastActive || 0) - (a.lastActive || 0));
+      active.sort(sortPinnedThenActive);
+      scheduled.sort(sortScheduledFolder);
+      pending.sort(sortPinnedThenActive);
+      completed.sort(sortPinnedThenActive);
+      archived.sort(sortPinnedThenActive);
 
-    return {
-      pinnedCusts: pinned,
-      activeCusts: active,
-      scheduledCusts: scheduled,
-      pendingCusts: pending,
-      completedCusts: completed,
-    };
-  }, [filtered]);
+      return {
+        pinnedCusts: pinned,
+        activeCusts: active,
+        scheduledCusts: scheduled,
+        pendingCusts: pending,
+        completedCusts: completed,
+        archivedCusts: archived,
+      };
+    }, [filtered]);
 
   // Overall (unfiltered) stage counts for top KPI tiles
   const stageCounts = useMemo(() => {
@@ -148,6 +155,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       SCHEDULED: 0,
       PENDING: 0,
       COMPLETED: 0,
+      ARCHIVED: 0,
     };
     customers.forEach((c) => {
       counts[getCustomerPipelineStage(c)] += 1;
@@ -164,7 +172,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       if (
         cust.statusOverride &&
         cust.statusOverride !== 'AUTO' &&
-        isJobCompletedOrPaid(cust.statusOverride)
+        (isJobCompletedOrPaid(cust.statusOverride) || isJobArchivedOrDeclined(cust.statusOverride))
       ) {
         return;
       }
@@ -198,7 +206,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       } else if (getCustomerPipelineStage(cust) === 'SCHEDULED') {
         const allDone =
           (cust.jobs || []).length > 0 &&
-          (cust.jobs || []).every((j) => isJobCompletedOrPaid(j.status));
+          (cust.jobs || []).every(
+            (j) => isJobCompletedOrPaid(j.status) || isJobArchivedOrDeclined(j.status)
+          );
         if (!allDone) {
           // Resolve earliest valid scheduled date across ALL fields on customer + child jobs/projects/estimates
           const earliestUpcoming = resolveEarliestCustomerScheduledDate(cust, {
@@ -215,7 +225,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           items.push({
             key: `${cust.id}-override`,
             customer: cust,
-            job: earliestUpcoming.job || (cust.jobs || []).find((j) => !isJobCompletedOrPaid(j.status)),
+            job:
+              earliestUpcoming.job ||
+              (cust.jobs || []).find(
+                (j) => !isJobCompletedOrPaid(j.status) && !isJobArchivedOrDeclined(j.status)
+              ),
             schedDate: earliestUpcoming.schedDate,
             sortMs: earliestUpcoming.sortMs,
           });
@@ -252,6 +266,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         ? 'scheduled'
         : stage === 'PENDING'
         ? 'pending'
+        : stage === 'ARCHIVED'
+        ? 'archived'
         : 'completed';
 
     setSelectedFilter((prev) => (prev === stage ? 'ALL' : stage));
@@ -356,7 +372,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   const renderFolderGroup = (
-    key: 'pinned' | 'active' | 'scheduled' | 'pending' | 'completed',
+    key: 'pinned' | 'active' | 'scheduled' | 'pending' | 'completed' | 'archived',
     title: string,
     colorBorder: string,
     list: Customer[],
@@ -699,9 +715,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span>✅</span>
             <span>Complete / Paid ({completedCusts.length})</span>
           </button>
+
+          <button
+            type="button"
+            data-filter-archived="true"
+            onClick={() => setSelectedFilter('ARCHIVED')}
+            className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer flex-shrink-0 flex items-center gap-1.5 ${
+              selectedFilter === 'ARCHIVED'
+                ? 'bg-[#64748b] text-white font-black'
+                : 'bg-[var(--surface-subtle)] text-[var(--text-muted)] border border-[var(--border)] hover:text-[var(--text)]'
+            }`}
+          >
+            <span>🗄️</span>
+            <span>Archived / Not Paid ({archivedCusts.length})</span>
+          </button>
         </div>
 
-        {/* Customer Folders: Pinned at top, then 4 clean pipeline stages */}
+        {/* Customer Folders: Pinned at top, then clean pipeline stages */}
         <div className="space-y-1">
           {renderFolderGroup(
             'pinned',
@@ -741,6 +771,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             completedCusts,
             'No completed or paid jobs.',
             'COMPLETED'
+          )}
+          {renderFolderGroup(
+            'archived',
+            '🗄️ Archived / Not Paid',
+            '#64748b',
+            archivedCusts,
+            'No archived or unaccepted estimates.',
+            'ARCHIVED'
           )}
 
           {q.length > 0 && filtered.length === 0 && (

@@ -3031,7 +3031,7 @@ export default function App() {
           noteFolders={noteFolders}
           expenses={expenses}
           mileage={mileage}
-          irsRate={constants.irsRate || 0.67}
+          irsRate={constants.irsRate || 0.725}
           onClose={() => setActiveFolderCustomer(null)}
           onUpdateCustomer={handleUpdateCustomer}
           onDeleteCustomer={handleDeleteCustomer}
@@ -3413,6 +3413,36 @@ export default function App() {
           constants={constants}
           settings={settings}
           customLogo={customLogo}
+          onUpdateIrsRate={(nextRate) => {
+            const normalized = normalizeSystemConstants({
+              ...constants,
+              irsRate: nextRate,
+            });
+            setConstants(normalized);
+            saveRecord('KMaster_Constants', normalized);
+          }}
+          onUpdateJobTaxFields={(customerId, jobId, patch) => {
+            const targetCust = customers.find((c) => c.id === customerId);
+            if (!targetCust) return;
+            const nextJobs = (targetCust.jobs || []).map((j) => {
+              if (j.id !== jobId) return j;
+              const nextJob = { ...j };
+              if ('actualMaterialsPaid' in patch) {
+                nextJob.actualMaterialsPaid =
+                  patch.actualMaterialsPaid === null || patch.actualMaterialsPaid === undefined
+                    ? undefined
+                    : Math.max(0, Math.round(patch.actualMaterialsPaid * 100) / 100);
+              }
+              if ('totalMiles' in patch && typeof patch.totalMiles === 'number') {
+                const days = Math.max(1, Number(j.workDays) || 1);
+                const safeTotal = Math.max(0, patch.totalMiles);
+                nextJob.rtMiles = Math.round((safeTotal / days) * 1000) / 1000;
+                nextJob.manualMiles = true;
+              }
+              return nextJob;
+            });
+            handleUpdateCustomer({ ...targetCust, jobs: nextJobs });
+          }}
           onClose={() => setTaxReportOpen(false)}
           onToast={showToast}
         />

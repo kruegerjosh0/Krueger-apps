@@ -57,7 +57,7 @@ export const MileageModal: React.FC<MileageModalProps> = ({
   const filtered = mileage.filter((m) => new Date(m.date).getFullYear() === filterYear);
   let totalMiles = 0;
   filtered.forEach((m) => (totalMiles += m.miles));
-  const totalDeduction = Math.round(totalMiles * (constants.irsRate || 0.67));
+  const totalDeduction = Math.round(totalMiles * (constants.irsRate || 0.725));
 
   const years = Array.from(new Set(mileage.map((m) => new Date(m.date).getFullYear())));
   if (!years.includes(currentYear)) years.push(currentYear);

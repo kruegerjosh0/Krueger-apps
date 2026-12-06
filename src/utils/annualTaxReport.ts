@@ -9,6 +9,18 @@ import {
 import { estimateDriveFromBase, resolveApproxWisconsinCoords } from './mapHelpers';
 
 export const TAX_MILEAGE_ORIGIN = '2119 Barton Ave, West Bend, WI 53090';
+export const DEFAULT_IRS_MILEAGE_RATE = 0.725;
+
+/**
+ * Formats an IRS $/mi rate cleanly (e.g. 0.725 -> "0.725", 0.70 -> "0.70").
+ */
+export function formatIrsRate(rate: number): string {
+  const safe = Number.isFinite(rate) && rate > 0 ? rate : DEFAULT_IRS_MILEAGE_RATE;
+  const rounded3 = Math.round(safe * 1000) / 1000;
+  return Math.round(rounded3 * 1000) % 10 !== 0
+    ? rounded3.toFixed(3)
+    : rounded3.toFixed(2);
+}
 
 export const MONTH_NAMES = [
   'January',
@@ -35,9 +47,16 @@ export interface AnnualTaxJobRow {
   jobTitle: string;
   status: string;
   grossPaid: number;
+  /** Out-of-pocket paint & materials paid at stores (null if not yet entered) */
+  actualMaterialsPaid: number | null;
+  hasActualMaterials: boolean;
+  /** Customer-billed coatings for reference only (never counted as tax expense) */
+  billedCoatingsCost: number;
+  /** Effective per-job paint & materials cost used in tax totals (= actualMaterialsPaid ?? 0) */
   coatingsCost: number;
   sundriesCost: number;
   repairsCost: number;
+  singleRoundTripMiles: number;
   roundTripMiles: number;
   workDays: number;
 }
@@ -53,10 +72,21 @@ export interface AnnualTaxMonthRow {
   netBeforeMileage: number;
 }
 
+export interface AnnualTaxReportOptions {
+  irsMileageRateOverride?: number;
+  supplierStatementOverride?: number | null;
+}
+
 export interface AnnualTaxReportData {
   year: number;
   totalCompletedJobs: number;
   grossRevenue: number;
+  /** Sum of per-job Actual Paint & Materials Paid ($) */
+  jobLoggedMaterialsTotal: number;
+  /** Optional annual Sherwin-Williams / supplier statement total override */
+  supplierStatementOverride: number | null;
+  usingSupplierOverride: boolean;
+  /** Effective annual Paint & Materials Cost (supplier override if entered, else per-job actual spend) */
   paintAndMaterialsCost: number;
   sundriesCost: number;
   repairsTotal: number;
@@ -190,17 +220,36 @@ export function getAvailableTaxYears(
 }
 
 /**
- * Builds the complete Year-End Annual Tax Report from silently tracked completed jobs,
- * Final Bills, coatings/materials, sundries, repairs, and job/business mileage.
+ * Builds the complete Year-End Annual Tax Report using actual out-of-pocket
+ * paint & materials spend (never customer-billed $70/$75/gal estimate rates),
+ * optional Year-End Supplier Statement override, sundries, and accurate
+ * business mileage (Round-Trip Miles × Job Days/Trips from 2119 Barton Ave).
  */
 export function buildAnnualTaxReport(
   year: number,
   customers: Customer[],
   mileage: MileageEntry[],
-  constants: SystemConstants
+  constants: SystemConstants,
+  options?: AnnualTaxReportOptions
 ): AnnualTaxReportData {
   const yearPrefix = String(year);
-  const irsMileageRate = Number(constants.irsRate) > 0 ? Number(constants.irsRate) : 0.67;
+  const overrideRate = Number(options?.irsMileageRateOverride);
+  const irsMileageRate =
+    Number.isFinite(overrideRate) && overrideRate > 0
+      ? Math.round(overrideRate * 1000) / 1000
+      : Number(constants.irsRate) > 0
+        ? Math.round(Number(constants.irsRate) * 1000) / 1000
+        : DEFAULT_IRS_MILEAGE_RATE;
+
+  const rawSupplierOverride = options?.supplierStatementOverride;
+  const hasSupplierOverride =
+    rawSupplierOverride !== null &&
+    rawSupplierOverride !== undefined &&
+    Number.isFinite(Number(rawSupplierOverride)) &&
+    Number(rawSupplierOverride) >= 0;
+  const supplierStatementOverride = hasSupplierOverride
+    ? Math.round(Number(rawSupplierOverride) * 100) / 100
+    : null;
 
   // Map logged mileage entries tied to specific jobs to avoid double counting
   const mileageByJobKey = new Map<string, MileageEntry[]>();
@@ -240,22 +289,44 @@ export function buildAnnualTaxReport(
         totals.totalPaid > 0 && !isJobCompletedOrPaid(j.status)
           ? Math.round(totals.totalPaid)
           : Math.round(totals.grossTotal);
-      const coatingsCost = Math.round(totals.matCost || 0);
+
+      // Actual out-of-pocket paint & materials paid at stores (NEVER use customer-billed $70/$75/gal)
+      const hasActualMaterials =
+        j.actualMaterialsPaid !== undefined &&
+        j.actualMaterialsPaid !== null &&
+        Number.isFinite(Number(j.actualMaterialsPaid));
+      const actualMaterialsPaid = hasActualMaterials
+        ? Math.max(0, Math.round(Number(j.actualMaterialsPaid) * 100) / 100)
+        : null;
+      const billedCoatingsCost = Math.round(totals.matCost || 0);
+      const coatingsCost = actualMaterialsPaid !== null ? actualMaterialsPaid : 0;
+
       const sundriesCost = Math.round(totals.sundriesCost || 0);
       const repairsCost = Math.round(totals.repairLaborTotal || 0);
       const workDays = Math.max(1, Number(j.workDays) || 1);
 
-      // Resolve round-trip job mileage (prefer logged job mileage -> job.rtMiles * workDays -> auto-estimated from 2119 Barton Ave)
+      // Always mark linked mileage entries as matched so they are never double-counted
       const jobKey = `${c.id}:${j.id}`;
       const linkedTrips = mileageByJobKey.get(jobKey) || [];
+      linkedTrips.forEach((t) => matchedMileageIds.add(t.id));
+
+      // Resolve total job driving miles:
+      // 1) Explicit user mileage on the job (manualMiles or rtMiles > 0) -> rtMiles * workDays
+      // 2) Legacy auto-logged job mileage trips
+      // 3) Auto-estimated round-trip from 2119 Barton Ave, West Bend, WI * workDays
+      let singleRoundTripMiles = 0;
       let roundTripMiles = 0;
-      if (linkedTrips.length > 0) {
+      if (j.manualMiles) {
+        singleRoundTripMiles = Math.max(0, Number(j.rtMiles) || 0);
+        roundTripMiles = singleRoundTripMiles * workDays;
+      } else if (Number(j.rtMiles) > 0) {
+        singleRoundTripMiles = Number(j.rtMiles);
+        roundTripMiles = singleRoundTripMiles * workDays;
+      } else if (linkedTrips.length > 0) {
         linkedTrips.forEach((t) => {
-          matchedMileageIds.add(t.id);
           roundTripMiles += Number(t.miles) || 0;
         });
-      } else if (Number(j.rtMiles) > 0) {
-        roundTripMiles = Number(j.rtMiles) * workDays;
+        singleRoundTripMiles = workDays > 0 ? roundTripMiles / workDays : roundTripMiles;
       } else if ((c.address || '').trim()) {
         const hasCoords =
           typeof c.lat === 'number' &&
@@ -265,9 +336,10 @@ export function buildAnnualTaxReport(
         const coords = hasCoords
           ? { lat: c.lat as number, lng: c.lng as number }
           : resolveApproxWisconsinCoords(c.address, c.id);
-        const singleRt = estimateDriveFromBase(coords.lat, coords.lng).roundTripMiles;
-        roundTripMiles = singleRt * workDays;
+        singleRoundTripMiles = estimateDriveFromBase(coords.lat, coords.lng).roundTripMiles;
+        roundTripMiles = singleRoundTripMiles * workDays;
       }
+      singleRoundTripMiles = Math.round(singleRoundTripMiles * 10) / 10;
       roundTripMiles = Math.round(roundTripMiles * 10) / 10;
 
       jobs.push({
@@ -280,9 +352,13 @@ export function buildAnnualTaxReport(
         jobTitle: (j.title || 'Painting Project').trim(),
         status: j.status,
         grossPaid,
+        actualMaterialsPaid,
+        hasActualMaterials,
+        billedCoatingsCost,
         coatingsCost,
         sundriesCost,
         repairsCost,
+        singleRoundTripMiles,
         roundTripMiles,
         workDays,
       });
@@ -314,14 +390,14 @@ export function buildAnnualTaxReport(
   }));
 
   let grossRevenue = 0;
-  let paintAndMaterialsCost = 0;
+  let jobLoggedMaterialsTotal = 0;
   let sundriesCost = 0;
   let repairsTotal = 0;
   let totalBusinessMiles = 0;
 
   jobs.forEach((row) => {
     grossRevenue += row.grossPaid;
-    paintAndMaterialsCost += row.coatingsCost;
+    jobLoggedMaterialsTotal += row.coatingsCost;
     sundriesCost += row.sundriesCost;
     repairsTotal += row.repairsCost;
     totalBusinessMiles += row.roundTripMiles;
@@ -330,10 +406,10 @@ export function buildAnnualTaxReport(
     if (m) {
       m.jobCount += 1;
       m.grossRevenue += row.grossPaid;
-      m.paintAndMaterialsCost += row.coatingsCost;
+      m.paintAndMaterialsCost = Math.round((m.paintAndMaterialsCost + row.coatingsCost) * 100) / 100;
       m.sundriesCost += row.sundriesCost;
       m.businessMiles = Math.round((m.businessMiles + row.roundTripMiles) * 10) / 10;
-      m.netBeforeMileage = m.grossRevenue - m.paintAndMaterialsCost - m.sundriesCost;
+      m.netBeforeMileage = Math.round((m.grossRevenue - m.paintAndMaterialsCost - m.sundriesCost) * 100) / 100;
     }
   });
 
@@ -347,16 +423,24 @@ export function buildAnnualTaxReport(
     }
   });
 
+  jobLoggedMaterialsTotal = Math.round(jobLoggedMaterialsTotal * 100) / 100;
+  const paintAndMaterialsCost = hasSupplierOverride
+    ? (supplierStatementOverride as number)
+    : jobLoggedMaterialsTotal;
+
   totalBusinessMiles = Math.round(totalBusinessMiles * 10) / 10;
-  const totalMaterialsAndSundries = paintAndMaterialsCost + sundriesCost;
-  const netIncomeBeforeMileage = grossRevenue - totalMaterialsAndSundries;
+  const totalMaterialsAndSundries = Math.round((paintAndMaterialsCost + sundriesCost) * 100) / 100;
+  const netIncomeBeforeMileage = Math.round((grossRevenue - totalMaterialsAndSundries) * 100) / 100;
   const estMileageDeduction = Math.round(totalBusinessMiles * irsMileageRate);
-  const netProfitAfterMileage = netIncomeBeforeMileage - estMileageDeduction;
+  const netProfitAfterMileage = Math.round((netIncomeBeforeMileage - estMileageDeduction) * 100) / 100;
 
   return {
     year,
     totalCompletedJobs: jobs.length,
     grossRevenue,
+    jobLoggedMaterialsTotal,
+    supplierStatementOverride,
+    usingSupplierOverride: hasSupplierOverride,
     paintAndMaterialsCost,
     sundriesCost,
     repairsTotal,

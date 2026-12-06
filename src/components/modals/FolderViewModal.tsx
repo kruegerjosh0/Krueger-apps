@@ -89,7 +89,7 @@ export const FolderViewModal: React.FC<FolderViewModalProps> = ({
   noteFolders = [],
   expenses = [],
   mileage = [],
-  irsRate = 0.67,
+  irsRate = 0.725,
   onClose,
   onUpdateCustomer,
   onDeleteCustomer,

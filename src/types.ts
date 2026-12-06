@@ -112,6 +112,9 @@ export interface JobProject {
   repairs: RepairItem[];
   rtMiles: number;
   workDays: number;
+  manualMiles?: boolean;
+  /** Private actual out-of-pocket paint & materials paid at stores (never printed on customer PDFs) */
+  actualMaterialsPaid?: number;
   schedDate: string;
   scheduledDate?: string;
   startDate?: string;

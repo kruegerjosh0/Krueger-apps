@@ -92,7 +92,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     onUpdateConstants({
       spreadRate: Number(spreadRate) || 350,
       repairRate: Number(repairRate) || 75,
-      irsRate: Number(irsRate) || 0.67,
+      irsRate: Number(irsRate) || 0.725,
       paintCostPerGal: nextInteriorRate,
       interiorPaintRate: nextInteriorRate,
       exteriorPaintRate: nextExteriorRate,
@@ -420,7 +420,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </label>
               <input
                 type="number"
-                step="0.01"
+                step="0.005"
                 value={irsRate}
                 onChange={(e) => setIrsRate(parseFloat(e.target.value) || 0)}
                 className="w-full bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] rounded-lg p-2 text-xs outline-none"

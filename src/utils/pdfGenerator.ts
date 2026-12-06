@@ -23,7 +23,7 @@ import {
   formatScheduledDate,
 } from './projectHelpers';
 import { KRUEGER_BUSINESS_CARD, getQrMatrix } from './businessCard';
-import { AnnualTaxReportData, TAX_MILEAGE_ORIGIN } from './annualTaxReport';
+import { AnnualTaxReportData, TAX_MILEAGE_ORIGIN, formatIrsRate } from './annualTaxReport';
 
 export interface GeneratedPdfResult {
   doc: jsPDF;
@@ -2126,9 +2126,11 @@ export async function generateAnnualTaxPdf(
       bold: true,
     },
     {
-      label: 'Total Paint & Coatings Cost',
+      label: 'Actual Paint & Materials Cost',
       value: `-${fmtMoney(report.paintAndMaterialsCost)}`,
-      sub: 'Whole-gallon coatings tracked across jobs',
+      sub: report.usingSupplierOverride
+        ? 'Year-End Supplier Statement Override'
+        : 'Actual out-of-pocket store spend logged across jobs',
     },
     {
       label: 'Sundries & Other Materials',
@@ -2138,11 +2140,11 @@ export async function generateAnnualTaxPdf(
     {
       label: 'Net Income (Before Mileage)',
       value: fmtMoney(report.netIncomeBeforeMileage),
-      sub: 'Gross receipts minus coatings & sundries',
+      sub: 'Gross receipts minus actual materials & sundries',
       bold: true,
     },
     {
-      label: `Business Mileage Total (${report.totalBusinessMiles.toFixed(1)} mi @ $${report.irsMileageRate.toFixed(2)}/mi)`,
+      label: `Business Mileage Total (${report.totalBusinessMiles.toFixed(1)} mi @ $${formatIrsRate(report.irsMileageRate)}/mi)`,
       value: `-${fmtMoney(report.estMileageDeduction)}`,
       sub: `Est. IRS mileage deduction from ${TAX_MILEAGE_ORIGIN}`,
     },
@@ -2233,7 +2235,7 @@ export async function generateAnnualTaxPdf(
   doc.text('MONTH', mCols.month, y + 11);
   doc.text('JOBS', mCols.jobs, y + 11, { align: 'right' });
   doc.text('GROSS REV', mCols.gross, y + 11, { align: 'right' });
-  doc.text('COATINGS', mCols.coatings, y + 11, { align: 'right' });
+  doc.text('ACTUAL MATS', mCols.coatings, y + 11, { align: 'right' });
   doc.text('SUNDRIES', mCols.sundries, y + 11, { align: 'right' });
   doc.text('MILES', mCols.miles, y + 11, { align: 'right' });
   doc.text('NET (PRE-MI)', mCols.net, y + 11, { align: 'right' });
@@ -2280,7 +2282,21 @@ export async function generateAnnualTaxPdf(
   doc.text(report.totalBusinessMiles.toFixed(1), mCols.miles, y + 11.5, { align: 'right' });
   doc.setTextColor(241, 196, 15);
   doc.text(fmtMoney(report.netIncomeBeforeMileage), mCols.net, y + 11.5, { align: 'right' });
-  y += 28;
+  y += 22;
+
+  if (report.usingSupplierOverride) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(7.2);
+    doc.setTextColor(95, 102, 115);
+    doc.text(
+      `* Annual Actual Materials total (${fmtMoney(report.paintAndMaterialsCost)}) uses Year-End Supplier Statement Override (per-job logged total: ${fmtMoney(report.jobLoggedMaterialsTotal)}).`,
+      margin,
+      y + 4
+    );
+    y += 12;
+  } else {
+    y += 6;
+  }
 
   // =========================================================================
   // SECTION 3: COMPLETE ITEMIZED JOB & MILEAGE LOG
@@ -2308,8 +2324,8 @@ export async function generateAnnualTaxPdf(
     doc.text('CUSTOMER', jCols.customer, y + 11);
     doc.text('CITY / ADDRESS', jCols.address, y + 11);
     doc.text('GROSS PAID', jCols.gross, y + 11, { align: 'right' });
-    doc.text('MATERIALS', jCols.mats, y + 11, { align: 'right' });
-    doc.text('RT MILES', jCols.miles, y + 11, { align: 'right' });
+    doc.text('ACTUAL MATS', jCols.mats, y + 11, { align: 'right' });
+    doc.text('TOTAL MILES', jCols.miles, y + 11, { align: 'right' });
     y += 16;
   };
 

@@ -23,14 +23,18 @@ export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
   t4: 'Warranty excludes damage caused by structural settling or moisture issues. Unforeseen issues will be discussed immediately.',
 };
 
+export const DEFAULT_IRS_MILEAGE_RATE = 0.725;
+
 export const DEFAULT_SYSTEM_CONSTANTS: SystemConstants = {
   spreadRate: 350,
   repairRate: 75,
-  irsRate: 0.67,
+  irsRate: DEFAULT_IRS_MILEAGE_RATE,
   paintCostPerGal: 70,
   interiorPaintRate: 70,
   exteriorPaintRate: 75,
 };
+
+const IRS_2026_MIGRATION_KEY = 'KMaster_IrsRate2026Migrated_v1';
 
 export function normalizeSystemConstants(
   raw?: Partial<SystemConstants> | null
@@ -48,10 +52,27 @@ export function normalizeSystemConstants(
   const spreadRaw = Number(raw?.spreadRate);
   const repairRaw = Number(raw?.repairRate);
   const irsRaw = Number(raw?.irsRate);
+
+  let resolvedIrsRate =
+    Number.isFinite(irsRaw) && irsRaw > 0 ? irsRaw : DEFAULT_SYSTEM_CONSTANTS.irsRate;
+  try {
+    if (
+      typeof localStorage !== 'undefined' &&
+      !localStorage.getItem(IRS_2026_MIGRATION_KEY)
+    ) {
+      if (Math.abs(resolvedIrsRate - 0.67) < 0.0005) {
+        resolvedIrsRate = DEFAULT_IRS_MILEAGE_RATE;
+      }
+      localStorage.setItem(IRS_2026_MIGRATION_KEY, '1');
+    }
+  } catch {
+    // ignore storage errors
+  }
+
   return {
     spreadRate: Number.isFinite(spreadRaw) && spreadRaw > 0 ? spreadRaw : DEFAULT_SYSTEM_CONSTANTS.spreadRate,
     repairRate: Number.isFinite(repairRaw) && repairRaw > 0 ? repairRaw : DEFAULT_SYSTEM_CONSTANTS.repairRate,
-    irsRate: Number.isFinite(irsRaw) && irsRaw > 0 ? irsRaw : DEFAULT_SYSTEM_CONSTANTS.irsRate,
+    irsRate: Math.round(resolvedIrsRate * 1000) / 1000,
     paintCostPerGal: interiorPaintRate,
     interiorPaintRate,
     exteriorPaintRate,

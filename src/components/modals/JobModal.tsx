@@ -72,6 +72,7 @@ import {
   resolveApproxWisconsinCoords,
 } from '../../utils/mapHelpers';
 import { exportSingleCustomerJobIcs } from '../../utils/calendarIcs';
+import { DEFAULT_IRS_MILEAGE_RATE, formatIrsRate } from '../../utils/annualTaxReport';
 
 export interface CustomerContactPatch {
   name: string;
@@ -502,12 +503,21 @@ export const JobModal: React.FC<JobModalProps> = ({
   );
 
   const initialAutoMiles =
-    job?.rtMiles && job.rtMiles > 0
+    job?.manualMiles
+      ? Math.max(0, Number(job.rtMiles) || 0)
+      : job?.rtMiles && job.rtMiles > 0
       ? job.rtMiles
       : estimateRoundTripMilesFromHomeBase(customer.address, customer.lat, customer.lng);
   const [rtMiles, setRtMiles] = useState<number>(initialAutoMiles);
-  const [manualMiles, setManualMiles] = useState<boolean>(Boolean(job?.rtMiles && job.rtMiles > 0));
+  const [manualMiles, setManualMiles] = useState<boolean>(
+    Boolean(job?.manualMiles || (job?.rtMiles && job.rtMiles > 0))
+  );
   const [workDays, setWorkDays] = useState<number>(job?.workDays || 1);
+  const [actualMaterialsPaid, setActualMaterialsPaid] = useState<string>(
+    job?.actualMaterialsPaid !== undefined && job?.actualMaterialsPaid !== null
+      ? String(job.actualMaterialsPaid)
+      : ''
+  );
 
   const [payments, setPayments] = useState<PaymentEntry[]>(
     initialActiveSnap.payments ? initialActiveSnap.payments.map((p) => ({ ...p })) : []
@@ -645,12 +655,19 @@ export const JobModal: React.FC<JobModalProps> = ({
     loadSnapshotIntoForm(activeSnap);
 
     const autoRt =
-      job?.rtMiles && job.rtMiles > 0
+      job?.manualMiles
+        ? Math.max(0, Number(job.rtMiles) || 0)
+        : job?.rtMiles && job.rtMiles > 0
         ? job.rtMiles
         : estimateRoundTripMilesFromHomeBase(customer.address, customer.lat, customer.lng);
     setRtMiles(autoRt);
-    setManualMiles(Boolean(job?.rtMiles && job.rtMiles > 0));
+    setManualMiles(Boolean(job?.manualMiles || (job?.rtMiles && job.rtMiles > 0)));
     setWorkDays(job?.workDays || 1);
+    setActualMaterialsPaid(
+      job?.actualMaterialsPaid !== undefined && job?.actualMaterialsPaid !== null
+        ? String(job.actualMaterialsPaid)
+        : ''
+    );
     setClientSig(job?.clientSig || '');
     setWeatherAlert(null);
     setMoreMenuOpen(false);
@@ -853,8 +870,9 @@ export const JobModal: React.FC<JobModalProps> = ({
   const grossTotal = Math.round(preTaxSubtotal + taxAmount);
 
   const fiftyPercentDeposit = Math.round(grossTotal * 0.5);
+  const effectiveIrsRate = Number(constants.irsRate) > 0 ? Number(constants.irsRate) : DEFAULT_IRS_MILEAGE_RATE;
   const totalTripMiles = Math.round(rtMiles * Math.max(1, workDays) * 10) / 10;
-  const estMileageDeduction = (totalTripMiles * (constants.irsRate || 0.67)).toFixed(2);
+  const estMileageDeduction = (totalTripMiles * effectiveIrsRate).toFixed(2);
 
   let totalPaid = 0;
   payments.forEach((p) => {
@@ -1435,7 +1453,12 @@ export const JobModal: React.FC<JobModalProps> = ({
       rooms: mirrorSnap.rooms,
       repairs: mirrorSnap.repairs,
       rtMiles,
-      workDays,
+      workDays: Math.max(1, workDays || 1),
+      manualMiles,
+      actualMaterialsPaid:
+        actualMaterialsPaid.trim() === ''
+          ? undefined
+          : Math.max(0, Math.round((parseFloat(actualMaterialsPaid) || 0) * 100) / 100),
       schedDate,
       schedEndDate,
       clientSig,
@@ -1592,7 +1615,20 @@ export const JobModal: React.FC<JobModalProps> = ({
     return parts.slice(0, 2).join(' • ') || undefined;
   })();
 
-  const notesSummaryBadge = internalNotes.trim() ? 'Has notes' : undefined;
+  const notesSummaryBadge = (() => {
+    const parts: string[] = [];
+    const paidNum = actualMaterialsPaid.trim() !== '' ? parseFloat(actualMaterialsPaid) : NaN;
+    if (Number.isFinite(paidNum) && paidNum > 0) {
+      parts.push(`$${Math.round(paidNum).toLocaleString()} spent`);
+    }
+    if (totalTripMiles > 0) {
+      parts.push(`${totalTripMiles} mi`);
+    }
+    if (internalNotes.trim() && parts.length < 2) {
+      parts.push('Has notes');
+    }
+    return parts.slice(0, 2).join(' • ') || undefined;
+  })();
 
   return (
     <div
@@ -3838,81 +3874,6 @@ export const JobModal: React.FC<JobModalProps> = ({
                 </button>
               </div>
 
-              {/* IRS Mileage Tax Deduction */}
-              <div className="bg-[var(--bg)] p-3 rounded-xl border border-[var(--border)] space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-bold text-[var(--accent-secondary)] uppercase tracking-wider truncate">
-                    IRS Mileage Deduction ({HOME_BASE.address})
-                  </span>
-                  <AutoCustomTag
-                    testId="mileage-rt"
-                    isCustom={manualMiles}
-                    resetTitle="Recalculate round-trip mileage from Home Base"
-                    onReset={() => {
-                      const combinedAddr = formatAddressParts({
-                        street: clientStreet,
-                        city: clientCity,
-                        state: clientStreet || clientCity || clientZip ? 'WI' : '',
-                        zip: clientZip,
-                      });
-                      const recalced = estimateRoundTripMilesFromHomeBase(
-                        combinedAddr,
-                        combinedAddr === (customer.address || '').trim() ? customer.lat : undefined,
-                        combinedAddr === (customer.address || '').trim() ? customer.lng : undefined
-                      );
-                      setManualMiles(false);
-                      setRtMiles(recalced);
-                      onToast(`✔ Round-trip mileage reset: ${recalced} mi`);
-                    }}
-                  />
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 items-end">
-                  <div>
-                    <label className="text-[8px] uppercase font-bold text-[var(--text-muted)] block mb-0.5">
-                      Round-Trip (mi)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0"
-                      inputMode="decimal"
-                      autoComplete="off"
-                      value={rtMiles || ''}
-                      onChange={(e) => {
-                        const val = parseFloat(e.target.value) || 0;
-                        setRtMiles(val);
-                        setManualMiles(val > 0);
-                      }}
-                      placeholder="Auto"
-                      className="w-full min-h-[36px] bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] rounded-lg px-2 py-1 text-xs outline-none font-bold tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[8px] uppercase font-bold text-[var(--text-muted)] block mb-0.5">
-                      Work Days
-                    </label>
-                    <input
-                      type="number"
-                      min="1"
-                      inputMode="numeric"
-                      autoComplete="off"
-                      value={workDays || 1}
-                      onChange={(e) => setWorkDays(Math.max(1, parseInt(e.target.value, 10) || 1))}
-                      className="w-full min-h-[36px] bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] rounded-lg px-2 py-1 text-xs outline-none font-bold tabular-nums"
-                    />
-                  </div>
-                  <div className="min-h-[36px] bg-[var(--surface)] border border-[var(--border)] rounded-lg px-2 py-1 text-center flex flex-col justify-center">
-                    <span className="text-[7.5px] uppercase font-bold text-[var(--text-muted)] block leading-tight">
-                      IRS ({totalTripMiles} mi)
-                    </span>
-                    <span className="text-xs font-black text-[var(--accent-tertiary)] tabular-nums">
-                      ${estMileageDeduction}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
               {/* Client Signature & Authorization */}
               <div className="bg-[var(--bg)] p-3 rounded-xl border border-[var(--border)] space-y-2.5">
                 <div className="flex items-center justify-between">
@@ -3978,33 +3939,172 @@ export const JobModal: React.FC<JobModalProps> = ({
               </div>
             </AccordionDrawer>
 
-            {/* DRAWER 3: Internal Job Notes */}
+            {/* DRAWER 3: Internal Job Notes (Private — Never Printed on Customer PDFs) */}
             <AccordionDrawer
               id="internal-notes"
               title="Internal Job Notes"
-              subtitle="Private field notes — never printed on customer PDF"
+              subtitle="Private actual spend, mileage & notes — never printed on customer PDF"
               badge={notesSummaryBadge}
               icon={<Lock className="w-4 h-4" />}
               variant="muted"
               isOpen={openDrawers.internalNotes}
               onToggle={() => toggleDrawer('internalNotes')}
             >
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="estimate-internal-notes"
-                  className="text-[10px] uppercase font-bold text-[var(--text-muted)] block"
+              <div className="space-y-3">
+                {/* Private Actual Spend & Mileage (Tax Tracking Only) */}
+                <div
+                  data-internal-actual-spend-box="true"
+                  className="bg-[var(--bg)] p-3 rounded-xl border border-[var(--border)] space-y-2.5"
                 >
-                  Private Notes (Not on PDF)
-                </label>
-                <textarea
-                  id="estimate-internal-notes"
-                  rows={4}
-                  autoComplete="off"
-                  value={internalNotes}
-                  onChange={(e) => setInternalNotes(e.target.value)}
-                  placeholder="Private notes about the job, gate codes, crew reminders, materials, or client preferences..."
-                  className="w-full bg-[var(--bg)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-xl p-2.5 text-sm sm:text-xs leading-relaxed outline-none"
-                />
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-[#FACC15]">
+                      Private Actual Spend &amp; Mileage (Tax Only)
+                    </span>
+                    <AutoCustomTag
+                      testId="mileage-rt"
+                      isCustom={manualMiles}
+                      resetTitle="Recalculate round-trip mileage from 2119 Barton Ave, West Bend, WI"
+                      onReset={() => {
+                        const combinedAddr = formatAddressParts({
+                          street: clientStreet,
+                          city: clientCity,
+                          state: clientStreet || clientCity || clientZip ? 'WI' : '',
+                          zip: clientZip,
+                        });
+                        const recalced = estimateRoundTripMilesFromHomeBase(
+                          combinedAddr,
+                          combinedAddr === (customer.address || '').trim() ? customer.lat : undefined,
+                          combinedAddr === (customer.address || '').trim() ? customer.lng : undefined
+                        );
+                        setManualMiles(false);
+                        setRtMiles(recalced);
+                        onToast(`✔ Round-trip mileage reset: ${recalced} mi`);
+                      }}
+                    />
+                  </div>
+
+                  {/* Field 1: Actual Paint & Materials Paid ($) */}
+                  <div>
+                    <label
+                      htmlFor="internal-actual-materials-paid"
+                      className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] block mb-1"
+                    >
+                      Actual Paint &amp; Materials Paid ($)
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-[var(--text-muted)]">
+                        $
+                      </span>
+                      <input
+                        id="internal-actual-materials-paid"
+                        data-internal-actual-materials="true"
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        value={actualMaterialsPaid}
+                        onChange={(e) => setActualMaterialsPaid(e.target.value)}
+                        placeholder="0.00 (out-of-pocket store spend)"
+                        className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[#FACC15] text-[var(--text)] rounded-lg pl-6 pr-2.5 py-1.5 text-sm sm:text-xs outline-none font-bold tabular-nums"
+                      />
+                    </div>
+                    <p className="text-[10px] text-[var(--text-muted)] mt-1">
+                      What you actually paid at Sherwin-Williams/stores (separate from customer-billed $70/$75/gal).
+                    </p>
+                  </div>
+
+                  {/* Fields 2 & 3: Round-Trip Miles + Job Days / Trips */}
+                  <div className="grid grid-cols-1 sm:grid-cols-[1fr_110px] gap-2.5 items-end">
+                    <div>
+                      <label
+                        htmlFor="internal-rt-miles"
+                        className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] block mb-1"
+                      >
+                        Round-Trip Miles (from 2119 Barton Ave, West Bend, WI)
+                      </label>
+                      <input
+                        id="internal-rt-miles"
+                        data-internal-rt-miles="true"
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        value={rtMiles === 0 && !manualMiles ? '' : Math.round(rtMiles * 10) / 10}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          if (raw === '') {
+                            setRtMiles(0);
+                            setManualMiles(true);
+                            return;
+                          }
+                          const val = Math.max(0, parseFloat(raw) || 0);
+                          setRtMiles(val);
+                          setManualMiles(true);
+                        }}
+                        placeholder="Auto"
+                        className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[#38BDF8] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-sm sm:text-xs outline-none font-bold tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="internal-job-days"
+                        className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] block mb-1"
+                      >
+                        Job Days / Trips
+                      </label>
+                      <input
+                        id="internal-job-days"
+                        data-internal-job-days="true"
+                        type="number"
+                        min="1"
+                        step="1"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        value={workDays || 1}
+                        onChange={(e) => setWorkDays(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                        className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[#38BDF8] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-sm sm:text-xs outline-none font-bold tabular-nums"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Auto-multiplied Total Driving Miles Summary */}
+                  <div
+                    data-internal-mileage-summary="true"
+                    className="flex flex-wrap items-center justify-between gap-2 bg-[var(--surface)] border border-[var(--border)] rounded-lg px-2.5 py-2 text-[11px]"
+                  >
+                    <span className="font-bold text-[var(--text)] tabular-nums">
+                      Total Miles: <strong className="text-[#38BDF8]">{totalTripMiles.toFixed(1)} mi</strong>{' '}
+                      <span className="text-[var(--text-muted)] font-normal">
+                        ({(Math.round(rtMiles * 10) / 10).toFixed(1)} × {Math.max(1, workDays || 1)}{' '}
+                        {Math.max(1, workDays || 1) === 1 ? 'trip' : 'trips'})
+                      </span>
+                    </span>
+                    <span className="font-black text-[#34D399] tabular-nums">
+                      Est. IRS: ${estMileageDeduction} (@ ${formatIrsRate(effectiveIrsRate)}/mi)
+                    </span>
+                  </div>
+                </div>
+
+                {/* Private Text Notes */}
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="estimate-internal-notes"
+                    className="text-[10px] uppercase font-bold text-[var(--text-muted)] block"
+                  >
+                    Private Notes (Not on PDF)
+                  </label>
+                  <textarea
+                    id="estimate-internal-notes"
+                    rows={4}
+                    autoComplete="off"
+                    value={internalNotes}
+                    onChange={(e) => setInternalNotes(e.target.value)}
+                    placeholder="Private notes about the job, gate codes, crew reminders, materials, or client preferences..."
+                    className="w-full bg-[var(--bg)] border border-[var(--border)] focus:border-[var(--accent)] text-[var(--text)] rounded-xl p-2.5 text-sm sm:text-xs leading-relaxed outline-none"
+                  />
+                </div>
               </div>
             </AccordionDrawer>
           </div>

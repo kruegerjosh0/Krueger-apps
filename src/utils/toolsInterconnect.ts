@@ -77,7 +77,7 @@ export function computeCustomerProfitSummary(
   customer: Customer,
   expenses: ExpenseEntry[],
   mileage: MileageEntry[],
-  irsRate = 0.67
+  irsRate = 0.725
 ): CustomerProfitSummary {
   let grossRevenue = 0;
   (customer.jobs || []).forEach((j) => {

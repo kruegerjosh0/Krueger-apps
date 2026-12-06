@@ -1453,6 +1453,8 @@ export function duplicateJobProject(source: JobProject): JobProject {
     repairs: estCopy.repairs,
     rtMiles: source.rtMiles || 0,
     workDays: source.workDays || 1,
+    manualMiles: Boolean(source.manualMiles),
+    actualMaterialsPaid: undefined,
     schedDate: '',
     schedEndDate: '',
     clientSig: '',

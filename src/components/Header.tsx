@@ -18,7 +18,6 @@ interface HeaderProps {
   onRestore: (file: File) => void;
   onOpenNewCustomer: () => void;
   onNavigateTab: (tab: TabType) => void;
-  onOpenCalc: () => void;
   onOpenCloudSync?: () => void;
   onOpenAccountModal?: () => void;
 }

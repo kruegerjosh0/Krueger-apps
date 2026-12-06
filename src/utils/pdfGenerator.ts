@@ -23,6 +23,7 @@ import {
   formatScheduledDate,
 } from './projectHelpers';
 import { KRUEGER_BUSINESS_CARD, getQrMatrix } from './businessCard';
+import { AnnualTaxReportData, TAX_MILEAGE_ORIGIN } from './annualTaxReport';
 
 export interface GeneratedPdfResult {
   doc: jsPDF;
@@ -2026,5 +2027,442 @@ export async function generateCustomerRecordPdf(
     balanceDue: totalBalanceDue,
   };
 }
+
+/**
+ * Generates an accountant-ready black-and-yellow Krueger Painting Annual Tax Summary PDF
+ * containing:
+ *  1) Annual Executive Summary (Gross Receipts, Coatings/Materials, Sundries, Business Mileage, Net Profit)
+ *  2) Month-by-Month Revenue & Materials Breakdown (Jan–Dec)
+ *  3) Complete Itemized Job & Mileage Log (Origin: 2119 Barton Ave, West Bend, WI 53090)
+ */
+export async function generateAnnualTaxPdf(
+  report: AnnualTaxReportData,
+  settings: PrintSettings,
+  customLogoBase64?: string
+): Promise<GeneratedPdfResult> {
+  const doc = new jsPDF({ unit: 'pt', format: 'letter', orientation: 'portrait' });
+  const pageWidth = doc.internal.pageSize.getWidth(); // 612 pt
+  const pageHeight = doc.internal.pageSize.getHeight(); // 792 pt
+  const margin = 38;
+  const rightMargin = pageWidth - margin;
+  const contentWidth = rightMargin - margin; // 536 pt
+  const bottomLimit = pageHeight - 48;
+
+  const fmtMoney = (n: number) => {
+    const rounded = Math.round(n || 0);
+    return rounded < 0 ? `-$${Math.abs(rounded).toLocaleString()}` : `$${rounded.toLocaleString()}`;
+  };
+
+  const fmtShortDate = (iso: string) => {
+    if (!iso || iso.length < 10) return iso || '—';
+    const [yr, mo, dy] = iso.slice(0, 10).split('-');
+    return `${parseInt(mo, 10)}/${parseInt(dy, 10)}/${yr}`;
+  };
+
+  let y = await drawBrandedBlackHeader(doc, settings, {
+    pageWidth,
+    margin,
+    docBadge: `ANNUAL TAX ${report.year}`,
+    customLogoBase64,
+  });
+
+  const drawSectionBar = (title: string, subtitle?: string) => {
+    doc.setFillColor(17, 17, 17);
+    doc.rect(margin, y, contentWidth, 20, 'F');
+    doc.setFillColor(241, 196, 15);
+    doc.rect(margin, y, 4, 20, 'F');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(241, 196, 15);
+    doc.text(title, margin + 10, y + 13);
+
+    if (subtitle) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.5);
+      doc.setTextColor(210, 210, 210);
+      doc.text(subtitle, rightMargin - 8, y + 13, { align: 'right' });
+    }
+    y += 26;
+  };
+
+  const ensureSpace = (needed: number, onNewPage?: () => void) => {
+    if (y + needed > bottomLimit) {
+      doc.addPage();
+      y = 38;
+      if (onNewPage) onNewPage();
+    }
+  };
+
+  // Document Subtitle Line
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.setTextColor(17, 17, 17);
+  doc.text(`YEAR-END TAX & ACCOUNTANT SUMMARY — TAX YEAR ${report.year}`, margin, y);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(95, 102, 115);
+  doc.text(
+    `Generated ${getLocalTodayIso()}  •  Mileage Origin: ${TAX_MILEAGE_ORIGIN}`,
+    margin,
+    y + 12
+  );
+  y += 24;
+
+  // =========================================================================
+  // SECTION 1: ANNUAL EXECUTIVE SUMMARY
+  // =========================================================================
+  drawSectionBar(
+    `1. ANNUAL EXECUTIVE SUMMARY (${report.year})`,
+    `${report.totalCompletedJobs} Completed ${report.totalCompletedJobs === 1 ? 'Job' : 'Jobs'}`
+  );
+
+  const summaryRows: Array<{ label: string; value: string; sub?: string; bold?: boolean }> = [
+    {
+      label: 'Gross Receipts / Revenue',
+      value: fmtMoney(report.grossRevenue),
+      sub: `${report.totalCompletedJobs} completed / billed ${report.totalCompletedJobs === 1 ? 'project' : 'projects'}`,
+      bold: true,
+    },
+    {
+      label: 'Total Paint & Coatings Cost',
+      value: `-${fmtMoney(report.paintAndMaterialsCost)}`,
+      sub: 'Whole-gallon coatings tracked across jobs',
+    },
+    {
+      label: 'Sundries & Other Materials',
+      value: `-${fmtMoney(report.sundriesCost)}`,
+      sub: 'Prep materials & job sundries',
+    },
+    {
+      label: 'Net Income (Before Mileage)',
+      value: fmtMoney(report.netIncomeBeforeMileage),
+      sub: 'Gross receipts minus coatings & sundries',
+      bold: true,
+    },
+    {
+      label: `Business Mileage Total (${report.totalBusinessMiles.toFixed(1)} mi @ $${report.irsMileageRate.toFixed(2)}/mi)`,
+      value: `-${fmtMoney(report.estMileageDeduction)}`,
+      sub: `Est. IRS mileage deduction from ${TAX_MILEAGE_ORIGIN}`,
+    },
+  ];
+
+  const rowH = 19;
+  const boxTop = y;
+  summaryRows.forEach((row, idx) => {
+    if (idx % 2 === 1) {
+      doc.setFillColor(249, 248, 244);
+      doc.rect(margin, y, contentWidth, rowH, 'F');
+    }
+    doc.setFont('helvetica', row.bold ? 'bold' : 'normal');
+    doc.setFontSize(8.8);
+    doc.setTextColor(17, 17, 17);
+    doc.text(row.label, margin + 8, y + 12.5);
+    const labelW = doc.getTextWidth(row.label);
+
+    if (row.sub) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.2);
+      doc.setTextColor(110, 116, 128);
+      const subStartX = margin + 14 + labelW;
+      const maxSubW = rightMargin - 76 - subStartX;
+      if (maxSubW > 55) {
+        doc.text(truncateToWidth(doc, `(${row.sub})`, maxSubW), subStartX, y + 12.5);
+      }
+    }
+
+    doc.setFont('helvetica', row.bold ? 'bold' : 'normal');
+    doc.setFontSize(9.2);
+    doc.setTextColor(17, 17, 17);
+    doc.text(row.value, rightMargin - 8, y + 12.5, { align: 'right' });
+
+    doc.setDrawColor(230, 226, 214);
+    doc.setLineWidth(0.4);
+    doc.line(margin, y + rowH, rightMargin, y + rowH);
+    y += rowH;
+  });
+
+  // Outer border on executive summary rows
+  doc.setDrawColor(195, 190, 175);
+  doc.setLineWidth(0.75);
+  doc.rect(margin, boxTop, contentWidth, y - boxTop, 'S');
+
+  // Gold Net Profit Banner
+  y += 4;
+  doc.setFillColor(241, 196, 15);
+  doc.rect(margin, y, contentWidth, 24, 'F');
+  doc.setDrawColor(59, 43, 29);
+  doc.setLineWidth(1);
+  doc.rect(margin, y, contentWidth, 24, 'S');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(17, 17, 17);
+  doc.text(`ESTIMATED NET PROFIT (${report.year})`, margin + 10, y + 15.5);
+  doc.setFontSize(12);
+  doc.text(fmtMoney(report.netProfitAfterMileage), rightMargin - 10, y + 16, { align: 'right' });
+  y += 34;
+
+  // =========================================================================
+  // SECTION 2: MONTH-BY-MONTH REVENUE & MATERIALS BREAKDOWN (JAN–DEC)
+  // =========================================================================
+  ensureSpace(240);
+  drawSectionBar('2. MONTH-BY-MONTH REVENUE & MATERIALS BREAKDOWN', 'January – December');
+
+  const mCols = {
+    month: margin + 6,
+    jobs: margin + 135,
+    gross: margin + 215,
+    coatings: margin + 295,
+    sundries: margin + 370,
+    miles: margin + 440,
+    net: rightMargin - 6,
+  };
+
+  // Header row
+  doc.setFillColor(243, 241, 234);
+  doc.rect(margin, y, contentWidth, 16, 'F');
+  doc.setDrawColor(200, 194, 178);
+  doc.setLineWidth(0.6);
+  doc.rect(margin, y, contentWidth, 16, 'S');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
+  doc.setTextColor(35, 35, 40);
+  doc.text('MONTH', mCols.month, y + 11);
+  doc.text('JOBS', mCols.jobs, y + 11, { align: 'right' });
+  doc.text('GROSS REV', mCols.gross, y + 11, { align: 'right' });
+  doc.text('COATINGS', mCols.coatings, y + 11, { align: 'right' });
+  doc.text('SUNDRIES', mCols.sundries, y + 11, { align: 'right' });
+  doc.text('MILES', mCols.miles, y + 11, { align: 'right' });
+  doc.text('NET (PRE-MI)', mCols.net, y + 11, { align: 'right' });
+  y += 16;
+
+  const mRowH = 14.5;
+  report.months.forEach((m, idx) => {
+    if (idx % 2 === 1) {
+      doc.setFillColor(250, 249, 245);
+      doc.rect(margin, y, contentWidth, mRowH, 'F');
+    }
+    const hasActivity = m.jobCount > 0 || m.businessMiles > 0;
+    doc.setFont('helvetica', hasActivity ? 'bold' : 'normal');
+    doc.setFontSize(7.8);
+    doc.setTextColor(hasActivity ? 17 : 135, hasActivity ? 17 : 140, hasActivity ? 17 : 148);
+    doc.text(m.monthName, mCols.month, y + 10.5);
+    doc.setFont('helvetica', 'normal');
+    doc.text(String(m.jobCount), mCols.jobs, y + 10.5, { align: 'right' });
+    doc.text(fmtMoney(m.grossRevenue), mCols.gross, y + 10.5, { align: 'right' });
+    doc.text(fmtMoney(m.paintAndMaterialsCost), mCols.coatings, y + 10.5, { align: 'right' });
+    doc.text(fmtMoney(m.sundriesCost), mCols.sundries, y + 10.5, { align: 'right' });
+    doc.text(m.businessMiles.toFixed(1), mCols.miles, y + 10.5, { align: 'right' });
+    doc.setFont('helvetica', hasActivity ? 'bold' : 'normal');
+    doc.text(fmtMoney(m.netBeforeMileage), mCols.net, y + 10.5, { align: 'right' });
+
+    doc.setDrawColor(232, 230, 222);
+    doc.setLineWidth(0.35);
+    doc.line(margin, y + mRowH, rightMargin, y + mRowH);
+    y += mRowH;
+  });
+
+  // Annual Total Footer Row
+  doc.setFillColor(17, 17, 17);
+  doc.rect(margin, y, contentWidth, 17, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(241, 196, 15);
+  doc.text(`ANNUAL TOTAL (${report.year})`, mCols.month, y + 11.5);
+  doc.setTextColor(255, 255, 255);
+  doc.text(String(report.totalCompletedJobs), mCols.jobs, y + 11.5, { align: 'right' });
+  doc.text(fmtMoney(report.grossRevenue), mCols.gross, y + 11.5, { align: 'right' });
+  doc.text(fmtMoney(report.paintAndMaterialsCost), mCols.coatings, y + 11.5, { align: 'right' });
+  doc.text(fmtMoney(report.sundriesCost), mCols.sundries, y + 11.5, { align: 'right' });
+  doc.text(report.totalBusinessMiles.toFixed(1), mCols.miles, y + 11.5, { align: 'right' });
+  doc.setTextColor(241, 196, 15);
+  doc.text(fmtMoney(report.netIncomeBeforeMileage), mCols.net, y + 11.5, { align: 'right' });
+  y += 28;
+
+  // =========================================================================
+  // SECTION 3: COMPLETE ITEMIZED JOB & MILEAGE LOG
+  // =========================================================================
+  const jCols = {
+    date: margin + 5,
+    customer: margin + 62,
+    address: margin + 178,
+    gross: margin + 394,
+    mats: margin + 464,
+    miles: rightMargin - 5,
+  };
+
+  const drawJobLogHeader = () => {
+    doc.setFillColor(243, 241, 234);
+    doc.rect(margin, y, contentWidth, 16, 'F');
+    doc.setDrawColor(200, 194, 178);
+    doc.setLineWidth(0.6);
+    doc.rect(margin, y, contentWidth, 16, 'S');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.setTextColor(35, 35, 40);
+    doc.text('DATE', jCols.date, y + 11);
+    doc.text('CUSTOMER', jCols.customer, y + 11);
+    doc.text('CITY / ADDRESS', jCols.address, y + 11);
+    doc.text('GROSS PAID', jCols.gross, y + 11, { align: 'right' });
+    doc.text('MATERIALS', jCols.mats, y + 11, { align: 'right' });
+    doc.text('RT MILES', jCols.miles, y + 11, { align: 'right' });
+    y += 16;
+  };
+
+  ensureSpace(75);
+  drawSectionBar(
+    `3. ITEMIZED JOB & MILEAGE LOG (${report.year})`,
+    `Origin: ${TAX_MILEAGE_ORIGIN}`
+  );
+  drawJobLogHeader();
+
+  if (report.jobs.length === 0) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(8.5);
+    doc.setTextColor(110, 116, 128);
+    doc.text(`No completed or billed jobs recorded for tax year ${report.year}.`, margin + 8, y + 14);
+    y += 24;
+  } else {
+    const jRowH = 15.5;
+    report.jobs.forEach((jobRow, idx) => {
+      ensureSpace(jRowH + 6, () => {
+        drawSectionBar(
+          `3. ITEMIZED JOB & MILEAGE LOG (${report.year}) — CONTINUED`,
+          `Origin: ${TAX_MILEAGE_ORIGIN}`
+        );
+        drawJobLogHeader();
+      });
+
+      if (idx % 2 === 1) {
+        doc.setFillColor(250, 249, 245);
+        doc.rect(margin, y, contentWidth, jRowH, 'F');
+      }
+
+      const matsTotal = jobRow.coatingsCost + jobRow.sundriesCost;
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.6);
+      doc.setTextColor(55, 65, 81);
+      doc.text(fmtShortDate(jobRow.dateIso), jCols.date, y + 11);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(17, 17, 17);
+      doc.text(truncateToWidth(doc, jobRow.customerName, 110), jCols.customer, y + 11);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(75, 85, 99);
+      doc.text(truncateToWidth(doc, jobRow.cityOrAddress, 155), jCols.address, y + 11);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(17, 17, 17);
+      doc.text(fmtMoney(jobRow.grossPaid), jCols.gross, y + 11, { align: 'right' });
+
+      doc.setFont('helvetica', 'normal');
+      doc.text(fmtMoney(matsTotal), jCols.mats, y + 11, { align: 'right' });
+
+      doc.text(`${jobRow.roundTripMiles.toFixed(1)} mi`, jCols.miles, y + 11, { align: 'right' });
+
+      doc.setDrawColor(232, 230, 222);
+      doc.setLineWidth(0.35);
+      doc.line(margin, y + jRowH, rightMargin, y + jRowH);
+      y += jRowH;
+    });
+
+    // Itemized Log Total Footer
+    ensureSpace(24);
+    doc.setFillColor(17, 17, 17);
+    doc.rect(margin, y, contentWidth, 17, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.8);
+    doc.setTextColor(241, 196, 15);
+    doc.text(
+      `TOTAL (${report.jobs.length} ${report.jobs.length === 1 ? 'JOB' : 'JOBS'})`,
+      jCols.date,
+      y + 11.5
+    );
+    doc.setTextColor(255, 255, 255);
+    doc.text(fmtMoney(report.grossRevenue), jCols.gross, y + 11.5, { align: 'right' });
+    doc.text(fmtMoney(report.totalMaterialsAndSundries), jCols.mats, y + 11.5, { align: 'right' });
+    doc.setTextColor(241, 196, 15);
+    doc.text(`${report.totalBusinessMiles.toFixed(1)} mi`, jCols.miles, y + 11.5, {
+      align: 'right',
+    });
+    y += 24;
+  }
+
+  // Optional Standalone Business Trips (supply runs / estimates logged separately from jobs)
+  if (report.standaloneMileageTrips.length > 0) {
+    ensureSpace(46);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(17, 17, 17);
+    doc.text(
+      `Additional Logged Business Mileage Trips (${report.standaloneMileageTrips.length})`,
+      margin,
+      y + 8
+    );
+    y += 14;
+
+    report.standaloneMileageTrips.forEach((trip) => {
+      ensureSpace(15);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.5);
+      doc.setTextColor(55, 65, 81);
+      doc.text(fmtShortDate(trip.date), jCols.date, y + 9);
+      doc.text(
+        truncateToWidth(doc, trip.purpose || trip.customerName || 'Business Trip', 370),
+        jCols.customer,
+        y + 9
+      );
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(17, 17, 17);
+      doc.text(`${(Number(trip.miles) || 0).toFixed(1)} mi`, jCols.miles, y + 9, { align: 'right' });
+      y += 13;
+    });
+  }
+
+  // =========================================================================
+  // BRANDED FOOTER ON EVERY PAGE
+  // =========================================================================
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    const footerY = pageHeight - 22;
+    doc.setDrawColor(241, 196, 15);
+    doc.setLineWidth(1.2);
+    doc.line(margin, footerY - 10, rightMargin, footerY - 10);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.setTextColor(35, 35, 40);
+    doc.text(
+      `KRUEGER PAINTING  •  ANNUAL TAX SUMMARY ${report.year}  •  ${KRUEGER_PHONE}  •  ${KRUEGER_WEBSITE}`,
+      margin,
+      footerY
+    );
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(100, 116, 139);
+    doc.text(`Page ${p} of ${totalPages}`, rightMargin, footerY, { align: 'right' });
+  }
+
+  const blob = doc.output('blob');
+  const blobUrl = URL.createObjectURL(blob);
+  const dataUrl = doc.output('dataurlstring');
+  const fileName = `Krueger-Painting-Annual-Tax-Report-${report.year}.pdf`;
+
+  return {
+    doc,
+    blob,
+    blobUrl,
+    dataUrl,
+    fileName,
+    grossTotal: report.grossRevenue,
+    balanceDue: 0,
+  };
+}
+
 
 

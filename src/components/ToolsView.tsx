@@ -6,11 +6,6 @@ interface ToolsViewProps {
   onOpenLetterhead?: () => void;
   onOpenBusinessCard?: () => void;
   onOpenTaxReport: () => void;
-  onOpenCalc: () => void;
-  onOpenPriceBook: () => void;
-  onOpenColorDb: () => void;
-  onOpenExpenses: () => void;
-  onOpenShoppingList: () => void;
   onSyncCalendar: () => void;
   onOpenSettings: () => void;
   onOpenCloudSync?: () => void;
@@ -22,11 +17,6 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
   onOpenLetterhead,
   onOpenBusinessCard,
   onOpenTaxReport,
-  onOpenCalc,
-  onOpenPriceBook,
-  onOpenColorDb,
-  onOpenExpenses,
-  onOpenShoppingList,
   onSyncCalendar,
   onOpenSettings,
   onOpenCloudSync,
@@ -37,18 +27,21 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
 
   const tools = [
     {
+      id: 'share-business-card',
       title: 'Share Business Card',
       icon: '💼',
       desc: 'Send card image or .vcf contact',
       action: onOpenBusinessCard || onOpenSettings,
     },
     {
+      id: 'blank-letterhead-pdf',
       title: 'Blank Letterhead PDF',
       icon: '📝',
       desc: 'Official black & yellow stationery PDF',
       action: onOpenLetterhead || onOpenSettings,
     },
     {
+      id: 'backup-restore',
       title: 'Backup & Restore',
       icon: '💾',
       desc: 'Download or upload .JSON data backup',
@@ -56,77 +49,50 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
       isBackupTile: true,
     },
     {
+      id: 'sync-calendar',
       title: 'Sync Calendar',
       icon: '📅',
       desc: 'Zero-auth .ICS weekly batch sync',
       action: onSyncCalendar,
     },
     {
-      title: 'Tax Report',
+      id: 'annual-tax-pdf',
+      title: 'Annual Tax PDF',
       icon: '📊',
-      desc: 'Monthly gross & IRS deductions',
+      desc: 'Year-end revenue, materials & mileage PDF',
       action: onOpenTaxReport,
     },
     {
-      title: 'Calculator',
-      icon: '📐',
-      desc: 'Net sqft & 2-coat paint gals',
-      action: onOpenCalc,
-    },
-    {
-      title: 'Price Book',
-      icon: '🏷️',
-      desc: 'Sherwin & Menards prices',
-      action: onOpenPriceBook,
-    },
-    {
-      title: 'Color DB',
-      icon: '🎨',
-      desc: 'Logged formulas & sheens',
-      action: onOpenColorDb,
-    },
-    {
-      title: 'Expenses & OCR',
-      icon: '🧾',
-      desc: 'Receipt scanner & ledger',
-      action: onOpenExpenses,
-    },
-    {
-      title: 'Shopping List',
-      icon: '🛒',
-      desc: 'Tape, plastic & paint checklist',
-      action: onOpenShoppingList,
-    },
-    {
+      id: 'settings',
       title: 'Settings',
       icon: '⚙️',
-      desc: 'Themes, rates & print terms',
+      desc: 'Themes, paint rates & print terms',
       action: onOpenSettings,
     },
   ];
 
   return (
-    <div className="space-y-4 max-w-2xl mx-auto pb-20">
+    <div data-tools-view="true" className="space-y-4 max-w-2xl mx-auto pb-20">
       <div>
         <h2 className="text-base font-extrabold uppercase tracking-wide text-[var(--accent)]">
           Contractor Suite &amp; Pro Tools
         </h2>
         <p className="text-[11px] text-[var(--text-muted)]">
-          Estimating, logistics, tax bookkeeping &amp; field management
+          Client stationery, calendar sync, backups, year-end tax PDF &amp; settings
         </p>
       </div>
 
       {cloudSync && <CloudSyncAccountCard {...cloudSync} />}
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-2.5">
+      <div data-tools-grid="true" className="grid grid-cols-2 gap-2.5 sm:gap-3">
         {tools.map((t) => (
           <button
-            key={t.title}
+            key={t.id}
             type="button"
-            data-tool-tile="true"
+            data-tool-tile={t.id}
             data-backup-tile={t.isBackupTile ? 'true' : undefined}
             onClick={t.action}
-            className={`krueger-tool-tile bg-[var(--surface)] border p-3 sm:p-4 rounded-xl flex flex-col items-center justify-center text-center gap-1 sm:gap-1.5 shadow-sm active:scale-95 cursor-pointer ${
+            className={`krueger-tool-tile bg-[var(--surface)] border p-3.5 sm:p-4 rounded-xl flex flex-col items-center justify-center text-center gap-1 sm:gap-1.5 shadow-sm active:scale-95 cursor-pointer ${
               t.isBackupTile && backupBadge.isOverdue
                 ? '!border-amber-400/75 shadow-amber-500/10'
                 : ''

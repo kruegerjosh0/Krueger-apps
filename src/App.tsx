@@ -89,10 +89,6 @@ import { CustomerModal } from './components/modals/CustomerModal';
 import { FolderViewModal } from './components/modals/FolderViewModal';
 import { JobModal, CustomerContactPatch } from './components/modals/JobModal';
 import { TaxReportModal } from './components/modals/TaxReportModal';
-import { PaintCalcModal, CalcToEstimatePayload } from './components/modals/PaintCalcModal';
-import { ExpenseModal } from './components/modals/ExpenseModal';
-import { ShoppingListModal } from './components/modals/ShoppingListModal';
-import { PriceBookModal } from './components/modals/PriceBookModal';
 import { ColorDbModal } from './components/modals/ColorDbModal';
 import { RegionalMapModal } from './components/modals/RegionalMapModal';
 import { SettingsModal } from './components/modals/SettingsModal';
@@ -367,11 +363,6 @@ export default function App() {
   const [jobModalInitialMode, setJobModalInitialMode] = useState<ProjectDocMode>('ESTIMATE');
 
   const [taxReportOpen, setTaxReportOpen] = useState(false);
-  const [calcOpen, setCalcOpen] = useState(false);
-  const [expenseOpen, setExpenseOpen] = useState(false);
-  const [expenseInitialCustomerId, setExpenseInitialCustomerId] = useState<number | null>(null);
-  const [shoppingListOpen, setShoppingListOpen] = useState(false);
-  const [priceBookOpen, setPriceBookOpen] = useState(false);
   const [colorDbOpen, setColorDbOpen] = useState(false);
   const [regionalMapOpen, setRegionalMapOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -1764,240 +1755,6 @@ export default function App() {
     });
   };
 
-  // Generate complete color-scaled paint + brushes/rollers/prep supplies shopping list from any project
-  const handleSendJobToShoppingList = (
-    cust: Customer,
-    job: JobProject,
-    openShoppingModal = true
-  ) => {
-    const generated = buildShoppingItemsFromJob(cust, job, constants.spreadRate || 350);
-    if (generated.length === 0) {
-      showToast('Add rooms, paint products, or prep items to generate a materials list');
-      return;
-    }
-
-    const existingKeys = new Set(
-      shoppingList.map(
-        (i) => `${(i.customerName || '').toLowerCase()}::${(i.jobTitle || '').toLowerCase()}::${i.name.toLowerCase()}`
-      )
-    );
-
-    const baseId = Date.now();
-    const toAdd: ShoppingItem[] = [];
-    generated.forEach((item, idx) => {
-      const key = `${(item.customerName || '').toLowerCase()}::${(item.jobTitle || '').toLowerCase()}::${item.name.toLowerCase()}`;
-      if (!existingKeys.has(key)) {
-        existingKeys.add(key);
-        toAdd.push({
-          id: baseId + idx,
-          name: item.name,
-          qty: item.qty,
-          checked: Boolean(item.checked),
-          store: item.store,
-          section: item.section,
-          customerSupplied: Boolean(item.customerSupplied),
-          customerName: item.customerName,
-          jobTitle: item.jobTitle,
-          details: item.details,
-        });
-      }
-    });
-
-    if (toAdd.length > 0) {
-      const updated = [...toAdd, ...shoppingList];
-      setShoppingList(updated);
-      saveRecord('KMaster_Shopping', updated);
-      showToast(
-        `🛒 Generated ${toAdd.length} materials & supply item${toAdd.length === 1 ? '' : 's'} for ${cust.name}`
-      );
-    } else {
-      showToast(`Materials list for ${cust.name} is already on your Shopping List`);
-    }
-
-    if (openShoppingModal) {
-      setShoppingListOpen(true);
-    }
-  };
-
-  // Push Calculator surface sqft & 2-coat gallons directly into a Customer Estimate as a room line item
-  const handleSendCalcToEstimate = (payload: CalcToEstimatePayload) => {
-    const newRoom: RoomArea = {
-      n: payload.roomName,
-      r: Math.max(0, Math.round(payload.netSqft * 1.0)),
-      sqft: payload.netSqft > 0 ? Math.round(payload.netSqft) : undefined,
-      coats: 2,
-      len: payload.length > 0 ? payload.length : undefined,
-      hgt: payload.height > 0 ? payload.height : undefined,
-      og: payload.gallons,
-      sp: true,
-      prod: '',
-      color: '',
-      sheen: '',
-      prep: [],
-    };
-
-    let targetCust: Customer | null = null;
-    let targetJob: JobProject | null = null;
-
-    const defaultIntGalRate = getDefaultPaintPricePerGal('INTERIOR', constants);
-    const calcSingleRoomRoundedGals = computeProjectPaintGallons(
-      [newRoom],
-      constants.spreadRate || 350
-    ).roundedTotal;
-
-    if (payload.customerId === 'NEW') {
-      const now = Date.now();
-      const newJob: JobProject = {
-        id: now + 1,
-        title: 'Calculated Paint Estimate',
-        date: new Date().toLocaleDateString(),
-        jobType: 'INTERIOR',
-        status: 'DRAFT',
-        showLaborTotal: true,
-        showOverallTotal: false,
-        matsIncluded: false,
-        paintRate: '1.00',
-        paintPricePerGal: defaultIntGalRate,
-        manualPaintPrice: false,
-        manualCoatingsOverride: false,
-        repairRate: constants.repairRate || 75,
-        disc: 0,
-        discType: 'PCT',
-        discLabel: '',
-        matVal: Math.round(calcSingleRoomRoundedGals * defaultIntGalRate),
-        sunVal: 0,
-        depo: 0,
-        payments: [],
-        prepScope: '',
-        scope: `${payload.roomName} — ${payload.netSqft} net sq ft (${payload.gallons} gal 2-coat estimate)`,
-        rooms: [newRoom],
-        repairs: [],
-        rtMiles: 0,
-        workDays: 1,
-        schedDate: '',
-        schedEndDate: '',
-      };
-      const newCust: Customer = {
-        id: now,
-        name: payload.newCustomerName || 'New Customer',
-        address: '',
-        phone: '',
-        email: '',
-        notes: '',
-        statusOverride: 'AUTO',
-        files: [],
-        jobs: [newJob],
-        createdAt: new Date().toISOString(),
-        lastActive: now,
-      };
-      const updatedCustomers = [newCust, ...customers];
-      setCustomers(updatedCustomers);
-      saveRecord('KMaster_C', updatedCustomers);
-      targetCust = newCust;
-      targetJob = newJob;
-    } else {
-      const existing = customers.find((c) => c.id === payload.customerId);
-      if (!existing) return;
-
-      const existingJobs = [...(existing.jobs || [])];
-      const openJobIdx = existingJobs.findIndex((j) => !isJobCompletedOrPaid(j.status));
-      if (openJobIdx > -1) {
-        const job = existingJobs[openJobIdx];
-        const nextRooms = [...(job.rooms || []), newRoom];
-        const jobGalRate = resolveEffectivePaintPricePerGal(job, constants);
-        const nextRoundedGals = computeProjectPaintGallons(
-          nextRooms,
-          constants.spreadRate || 350
-        ).roundedTotal;
-        const nextMatVal = job.matsIncluded
-          ? 0
-          : job.manualCoatingsOverride
-          ? job.matVal
-          : Math.round(nextRoundedGals * jobGalRate);
-        const nextEstimate = job.estimate
-          ? (() => {
-              const estRooms = [...(job.estimate.rooms || []), newRoom];
-              const estRounded = computeProjectPaintGallons(
-                estRooms,
-                constants.spreadRate || 350
-              ).roundedTotal;
-              const estRate = resolveEffectivePaintPricePerGal(job.estimate, constants);
-              return {
-                ...job.estimate,
-                rooms: estRooms,
-                matVal: job.estimate.matsIncluded
-                  ? 0
-                  : job.estimate.manualCoatingsOverride
-                  ? job.estimate.matVal
-                  : Math.round(estRounded * estRate),
-                updatedAt: new Date().toISOString(),
-              };
-            })()
-          : undefined;
-        const updatedJob: JobProject = {
-          ...job,
-          rooms: nextRooms,
-          matVal: nextMatVal,
-          ...(nextEstimate ? { estimate: nextEstimate } : {}),
-        };
-        existingJobs[openJobIdx] = updatedJob;
-        targetJob = updatedJob;
-      } else {
-        const newJob: JobProject = {
-          id: Date.now(),
-          title: 'Calculated Paint Estimate',
-          date: new Date().toLocaleDateString(),
-          jobType: 'INTERIOR',
-          status: 'DRAFT',
-          showLaborTotal: true,
-          showOverallTotal: false,
-          matsIncluded: false,
-          paintRate: '1.00',
-          paintPricePerGal: defaultIntGalRate,
-          manualPaintPrice: false,
-          manualCoatingsOverride: false,
-          repairRate: constants.repairRate || 75,
-          disc: 0,
-          discType: 'PCT',
-          discLabel: '',
-          matVal: Math.round(calcSingleRoomRoundedGals * defaultIntGalRate),
-          sunVal: 0,
-          depo: 0,
-          payments: [],
-          prepScope: '',
-          scope: `${payload.roomName} — ${payload.netSqft} net sq ft (${payload.gallons} gal 2-coat estimate)`,
-          rooms: [newRoom],
-          repairs: [],
-          rtMiles: 0,
-          workDays: 1,
-          schedDate: '',
-          schedEndDate: '',
-        };
-        existingJobs.push(newJob);
-        targetJob = newJob;
-      }
-
-      const updatedCust: Customer = {
-        ...existing,
-        jobs: existingJobs,
-        lastActive: Date.now(),
-      };
-      handleUpdateCustomer(updatedCust);
-      targetCust = updatedCust;
-    }
-
-    setCalcOpen(false);
-    if (targetCust && targetJob) {
-      setActiveFolderCustomer(targetCust);
-      setJobModalCustomer(targetCust);
-      setActiveEditingJob(targetJob);
-      setJobModalInitialMode('ESTIMATE');
-      showToast(
-        `📐 Added "${payload.roomName}" (${payload.netSqft} sqft • ${payload.gallons} gal) → ${targetCust.name}`
-      );
-    }
-  };
-
   const handleDeleteCustomer = (id: number) => {
     const updated = customers.filter((c) => c.id !== id);
     setCustomers(updated);
@@ -3101,7 +2858,6 @@ export default function App() {
         onRestore={handleRestore}
         onOpenNewCustomer={() => setCustomerModalOpen(true)}
         onNavigateTab={(tab) => setActiveTab(tab)}
-        onOpenCalc={() => setCalcOpen(true)}
         onOpenCloudSync={() => setCloudSyncOpen(true)}
       />
 
@@ -3239,14 +2995,6 @@ export default function App() {
             onOpenBusinessCard={() => setShareBusinessCardOpen(true)}
             onOpenLetterhead={() => setLetterheadOpen(true)}
             onOpenTaxReport={() => setTaxReportOpen(true)}
-            onOpenCalc={() => setCalcOpen(true)}
-            onOpenPriceBook={() => setPriceBookOpen(true)}
-            onOpenColorDb={() => setColorDbOpen(true)}
-            onOpenExpenses={() => {
-              setExpenseInitialCustomerId(null);
-              setExpenseOpen(true);
-            }}
-            onOpenShoppingList={() => setShoppingListOpen(true)}
             onSyncCalendar={() => setCalendarSyncOpen(true)}
             onOpenSettings={() => setSettingsOpen(true)}
             onOpenCloudSync={() => setCloudSyncOpen(true)}
@@ -3303,11 +3051,6 @@ export default function App() {
           onShareBusinessCard={() => setShareBusinessCardOpen(true)}
           onMarkCalendarSynced={(cId, ts) => handleMarkCustomersCalendarSynced([cId], ts)}
           onLogRoundTripMileage={handleLogCustomerRoundTripMileage}
-          onLogCustomerExpense={(cust) => {
-            setExpenseInitialCustomerId(cust.id);
-            setExpenseOpen(true);
-          }}
-          onSendJobToShoppingList={handleSendJobToShoppingList}
           onAddCustomerNote={(cust) => {
             stopNoteDictation();
             setEditingNote(null);
@@ -3367,7 +3110,6 @@ export default function App() {
           cloudSyncState={cloudSyncState}
           onDuplicateJob={handleDuplicateJob}
           onDeleteJob={handleDeleteJob}
-          onSendToShoppingList={handleSendJobToShoppingList}
           onShareBusinessCard={() => setShareBusinessCardOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
           onToast={showToast}
@@ -3663,107 +3405,15 @@ export default function App() {
         </div>
       )}
 
-      {/* Tax Report Modal */}
+      {/* Annual Tax PDF Modal */}
       {taxReportOpen && (
         <TaxReportModal
           customers={customers}
-          expenses={expenses}
           mileage={mileage}
           constants={constants}
+          settings={settings}
+          customLogo={customLogo}
           onClose={() => setTaxReportOpen(false)}
-        />
-      )}
-
-      {/* Paint Calculator Modal */}
-      {calcOpen && (
-        <PaintCalcModal
-          constants={constants}
-          customers={customers}
-          onSendToEstimate={handleSendCalcToEstimate}
-          onClose={() => setCalcOpen(false)}
-        />
-      )}
-
-      {/* Expenses Modal */}
-      {expenseOpen && (
-        <ExpenseModal
-          expenses={expenses}
-          customers={customers}
-          initialCustomerId={expenseInitialCustomerId}
-          onSaveExpense={(entry) => {
-            const updated = [entry, ...expenses];
-            setExpenses(updated);
-            saveRecord('KMaster_Exp', updated);
-          }}
-          onDeleteExpense={(id) => {
-            const updated = expenses.filter((e) => e.id !== id);
-            setExpenses(updated);
-            saveRecord('KMaster_Exp', updated);
-          }}
-          onClose={() => {
-            setExpenseOpen(false);
-            setExpenseInitialCustomerId(null);
-          }}
-          onToast={showToast}
-        />
-      )}
-
-      {/* Shopping List Modal */}
-      {shoppingListOpen && (
-        <ShoppingListModal
-          items={shoppingList}
-          customers={customers}
-          onGenerateFromProject={(cust, job) => handleSendJobToShoppingList(cust, job, false)}
-          onAddItem={(item) => {
-            const updated = [
-              {
-                id: Date.now(),
-                name: item.name,
-                qty: item.qty,
-                checked: false,
-                store: item.store,
-              },
-              ...shoppingList,
-            ];
-            setShoppingList(updated);
-            saveRecord('KMaster_Shopping', updated);
-          }}
-          onToggleItem={(id) => {
-            const updated = shoppingList.map((i) => (i.id === id ? { ...i, checked: !i.checked } : i));
-            setShoppingList(updated);
-            saveRecord('KMaster_Shopping', updated);
-          }}
-          onDeleteItem={(id) => {
-            const updated = shoppingList.filter((i) => i.id !== id);
-            setShoppingList(updated);
-            saveRecord('KMaster_Shopping', updated);
-          }}
-          onClearChecked={() => {
-            const updated = shoppingList.filter((i) => !i.checked);
-            setShoppingList(updated);
-            saveRecord('KMaster_Shopping', updated);
-            showToast('Cleared checked shopping items');
-          }}
-          onClose={() => setShoppingListOpen(false)}
-          onToast={showToast}
-        />
-      )}
-
-      {/* Price Book Modal */}
-      {priceBookOpen && (
-        <PriceBookModal
-          priceBook={priceBook}
-          onSaveItem={(item) => {
-            const updated = [item, ...priceBook];
-            setPriceBook(updated);
-            saveRecord('KMaster_PriceBook', updated);
-          }}
-          onDeleteItem={(id) => {
-            const updated = priceBook.filter((i) => i.id !== id);
-            setPriceBook(updated);
-            saveRecord('KMaster_PriceBook', updated);
-          }}
-          onClose={() => setPriceBookOpen(false)}
           onToast={showToast}
         />
       )}

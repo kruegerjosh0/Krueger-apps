@@ -143,6 +143,7 @@ import {
   resolveApproxWisconsinCoords,
 } from './utils/mapHelpers';
 import {
+  PIPELINE_STAGE_META,
   computeProjectPaintGallons,
   duplicateJobProject,
   getDefaultPaintPricePerGal,
@@ -150,6 +151,7 @@ import {
   isJobCompletedOrPaid,
   normalizeLegacyJob,
   resolveEffectivePaintPricePerGal,
+  syncCustomerFolderStatusFromJobs,
   syncCustomerScheduledDates,
 } from './utils/projectHelpers';
 
@@ -353,7 +355,13 @@ export default function App() {
     }
   });
   const [isBackupDue, setIsBackupDue] = useState(false);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toastState, setToastState] = useState<{
+    id: number;
+    message: string;
+    actionLabel?: string;
+    onAction?: () => void;
+  } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   // Modals
   const [customerModalOpen, setCustomerModalOpen] = useState(false);
@@ -392,12 +400,30 @@ export default function App() {
   const [calendarSyncOpen, setCalendarSyncOpen] = useState(false);
   const [shareBusinessCardOpen, setShareBusinessCardOpen] = useState(false);
 
-  const showToast = useCallback((msg: string) => {
-    setToastMsg(msg);
-    setTimeout(() => {
-      setToastMsg((prev) => (prev === msg ? null : prev));
-    }, 2500);
-  }, []);
+  const showToast = useCallback(
+    (
+      msg: string,
+      opts?: { actionLabel?: string; onAction?: () => void; durationMs?: number }
+    ) => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+      const id = Date.now() + Math.random();
+      setToastState({
+        id,
+        message: msg,
+        actionLabel: opts?.actionLabel,
+        onAction: opts?.onAction,
+      });
+      const duration = opts?.durationMs ?? (opts?.onAction ? 6500 : 2500);
+      toastTimerRef.current = window.setTimeout(() => {
+        setToastState((prev) => (prev && prev.id === id ? null : prev));
+        toastTimerRef.current = null;
+      }, duration);
+    },
+    []
+  );
 
   // Handle restoring full-state or legacy JSON backup into localStorage, IndexedDB, and live React state
   const handleApplyBackup = async (payload: NormalizedRestorePayload) => {
@@ -1570,9 +1596,15 @@ export default function App() {
     });
   };
 
-  const handleUpdateCustomer = (updatedCust: Customer) => {
+  const handleUpdateCustomer = (updatedCust: Customer): boolean => {
     const prevCust = customers.find((c) => c.id === updatedCust.id);
     let nextCust = syncCustomerScheduledDates(updatedCust);
+    const { customer: stageSyncedCust, autoSyncAction } = syncCustomerFolderStatusFromJobs(
+      prevCust,
+      nextCust
+    );
+    nextCust = stageSyncedCust;
+
     if (prevCust && hasCalendarRelevantChanges(prevCust, nextCust)) {
       nextCust = {
         ...nextCust,
@@ -1599,6 +1631,45 @@ export default function App() {
     saveRecord('KMaster_C', updatedList);
     if (activeFolderCustomer?.id === nextCust.id) {
       setActiveFolderCustomer(nextCust);
+    }
+    if (jobModalCustomer?.id === nextCust.id) {
+      setJobModalCustomer(nextCust);
+    }
+
+    if (autoSyncAction) {
+      const targetCustomerId = nextCust.id;
+      const undoOverride = autoSyncAction.undoStatusOverride;
+      const customerLabel = (nextCust.name || 'Customer').trim() || 'Customer';
+      const restoredLabel =
+        PIPELINE_STAGE_META[autoSyncAction.previousStage]?.shortLabel ||
+        autoSyncAction.previousStage;
+
+      showToast(autoSyncAction.toastMessage, {
+        actionLabel: 'Undo',
+        durationMs: 6500,
+        onAction: () => {
+          setCustomers((prevList) => {
+            const revertedList = prevList.map((c) =>
+              c.id === targetCustomerId
+                ? { ...c, statusOverride: undoOverride, lastActive: Date.now() }
+                : c
+            );
+            saveRecord('KMaster_C', revertedList);
+            return revertedList;
+          });
+          setActiveFolderCustomer((prevActive) =>
+            prevActive && prevActive.id === targetCustomerId
+              ? { ...prevActive, statusOverride: undoOverride, lastActive: Date.now() }
+              : prevActive
+          );
+          setJobModalCustomer((prevModalCust) =>
+            prevModalCust && prevModalCust.id === targetCustomerId
+              ? { ...prevModalCust, statusOverride: undoOverride, lastActive: Date.now() }
+              : prevModalCust
+          );
+          showToast(`↩ Kept ${customerLabel} in ${restoredLabel}`);
+        },
+      });
     }
 
     if (addressChanged && !coordsExplicitlyUpdated && nextCust.address.trim().length >= 5) {
@@ -1698,13 +1769,17 @@ export default function App() {
           const { merged, addedCount } = mergeColorArchiveEntries(prevArchive, incomingArchive);
           if (addedCount > 0) {
             saveRecord('KMaster_ColorDb', merged);
-            showToast(`🎨 Archived ${addedCount} paint formula${addedCount === 1 ? '' : 's'} to Color DB`);
+            if (!autoSyncAction) {
+              showToast(`🎨 Archived ${addedCount} paint formula${addedCount === 1 ? '' : 's'} to Color DB`);
+            }
             return merged;
           }
           return prevArchive;
         });
       }
     }
+
+    return Boolean(autoSyncAction);
   };
 
   // One-tap Round-Trip IRS Mileage logger from Customer Folder (2119 Barton Ave -> customer -> 2119 Barton Ave)
@@ -1874,13 +1949,15 @@ export default function App() {
         ...latestBase,
         jobs: updatedJobs,
       };
-      handleUpdateCustomer(updatedCust);
+      const autoSynced = handleUpdateCustomer(updatedCust);
       if (activeEditingJob?.id === jobId) {
         setJobModalCustomer(null);
         setActiveEditingJob(null);
         setJobModalInitialMode('ESTIMATE');
       }
-      showToast('Project Deleted');
+      if (!autoSynced) {
+        showToast('Project Deleted');
+      }
     }
   };
 
@@ -1896,11 +1973,10 @@ export default function App() {
       jobs: updatedJobs,
       lastActive: Date.now(),
     };
-    handleUpdateCustomer(updatedCust);
-    if (jobModalCustomer?.id === updatedCust.id) {
-      setJobModalCustomer(updatedCust);
+    const autoSynced = handleUpdateCustomer(updatedCust);
+    if (!autoSynced) {
+      showToast(`✔ Duplicated "${duplicated.title}"`);
     }
-    showToast(`✔ Duplicated "${duplicated.title}"`);
   };
 
   // Direct 1-Tap PDF Generation (No Intermediate Preview Modal)
@@ -2052,8 +2128,10 @@ export default function App() {
       calendarUpdatedAt: Date.now(),
       lastActive: Date.now(),
     };
-    handleUpdateCustomer(updated);
-    showToast('✔ Estimate Scheduled!');
+    const autoSynced = handleUpdateCustomer(updated);
+    if (!autoSynced) {
+      showToast('✔ Estimate Scheduled!');
+    }
 
     if (confirm('Estimate scheduled! Open directly in Google Calendar app now?')) {
       window.open(buildGoogleCalendarTemplateUrl(updated, estJob), '_blank', 'noopener,noreferrer');
@@ -2838,9 +2916,32 @@ export default function App() {
       } bg-[var(--bg)] text-[var(--text)] transition-colors duration-200`}
     >
       {/* Toast Banner */}
-      {toastMsg && (
-        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 bg-[var(--surface)] border border-[var(--accent)] text-[var(--text)] px-4 py-2 rounded-full text-xs font-bold shadow-2xl animate-in fade-in slide-in-from-bottom-2">
-          {toastMsg}
+      {toastState && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-toast-banner="true"
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[100] max-w-[92vw] sm:max-w-lg bg-[var(--surface)] border border-[var(--accent)] text-[var(--text)] px-4 py-2.5 rounded-2xl sm:rounded-full text-xs font-bold shadow-2xl animate-in fade-in slide-in-from-bottom-2 flex items-center gap-3"
+        >
+          <span className="leading-snug">{toastState.message}</span>
+          {toastState.actionLabel && toastState.onAction && (
+            <button
+              type="button"
+              data-toast-undo="true"
+              onClick={() => {
+                const action = toastState.onAction;
+                if (toastTimerRef.current !== null) {
+                  window.clearTimeout(toastTimerRef.current);
+                  toastTimerRef.current = null;
+                }
+                setToastState(null);
+                action?.();
+              }}
+              className="shrink-0 px-2.5 py-1 rounded-full bg-[#f1c40f] hover:bg-[#d4ac0d] text-[#1a1207] text-[11px] font-black uppercase tracking-wide cursor-pointer active:scale-95 transition-transform"
+            >
+              {toastState.actionLabel}
+            </button>
+          )}
         </div>
       )}
 

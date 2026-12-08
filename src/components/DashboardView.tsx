@@ -3,7 +3,9 @@ import { Customer, JobProject, LocationInfo, WeatherCondition } from '../types';
 import {
   PipelineStage,
   PIPELINE_STAGE_META,
+  JobSummaryBadgeTone,
   getCustomerPipelineStage,
+  getCustomerJobSummaryBadge,
   isJobEligibleForScheduledList,
   isJobCompletedOrPaid,
   isJobArchivedOrDeclined,
@@ -277,9 +279,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }, 80);
   };
 
+  const JOB_SUMMARY_DOT_COLOR: Record<JobSummaryBadgeTone, string> = {
+    active: '#30d158',
+    scheduled: '#0a84ff',
+    pending: '#f1c40f',
+    completed: '#38bdf8',
+    archived: '#64748b',
+    muted: '#94a3b8',
+  };
+
   const renderCustomerCard = (c: Customer, keyPrefix: string) => {
     const stage = getCustomerPipelineStage(c);
     const meta = PIPELINE_STAGE_META[stage];
+    const jobSummary = getCustomerJobSummaryBadge(c);
     const nextSchedDate = getCustomerNextSchedDate(c);
     const isTodayWork = Boolean(nextSchedDate && nextSchedDate === todayStr);
     const mapUrl = `http://maps.google.com/?q=${encodeURIComponent(c.address || '')}`;
@@ -287,6 +299,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return (
       <div
         key={`${keyPrefix}-${c.id}`}
+        data-customer-card-id={c.id}
+        data-customer-stage={stage}
         data-pinned-customer-card={c.isPinned ? 'true' : 'false'}
         className={`bg-[var(--bg)] border rounded-lg p-3 hover:border-[var(--accent)] transition-all ${
           c.isPinned ? 'krueger-pinned-card' : 'border-[var(--border)]'
@@ -303,6 +317,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <div className="text-[11px] text-[var(--text-muted)] line-clamp-1">
               {c.address || 'No address logged'}
+            </div>
+            <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+              <span
+                data-job-summary-badge="true"
+                className="inline-flex items-center gap-1.5 bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--text)] text-[9.5px] font-bold px-2 py-0.5 rounded-md"
+              >
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: JOB_SUMMARY_DOT_COLOR[jobSummary.tone] }}
+                />
+                <span>{jobSummary.text}</span>
+              </span>
             </div>
           </div>
 

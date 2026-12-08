@@ -26,6 +26,7 @@ import {
   getEstimateSnapshot,
   getFinalBillSnapshot,
   computeSnapshotTotals,
+  getCustomerJobSummaryBadge,
 } from '../../utils/projectHelpers';
 import {
   exportCustomerVcardToContacts,
@@ -130,12 +131,15 @@ export const FolderViewModal: React.FC<FolderViewModalProps> = ({
     setPhone(customer.phone || '');
     setEmail(customer.email || '');
     setNotes(customer.notes || '');
+  }, [customer.id]);
+
+  useEffect(() => {
     setStatusOverride(
       customer.statusOverride && customer.statusOverride !== 'AUTO'
         ? normalizePipelineStage(customer.statusOverride)
         : 'AUTO'
     );
-  }, [customer.id]);
+  }, [customer.id, customer.statusOverride]);
 
   const saveProfileChanges = (field: string, val: string) => {
     const updated = { ...customer, [field]: val, lastActive: Date.now() };
@@ -374,9 +378,17 @@ export const FolderViewModal: React.FC<FolderViewModalProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
-              <label className="text-[9px] uppercase font-bold text-[var(--text-muted)] tracking-wider block mb-1">
-                Pipeline Stage Override
-              </label>
+              <div className="flex items-center justify-between gap-1.5 mb-1">
+                <label className="text-[9px] uppercase font-bold text-[var(--text-muted)] tracking-wider">
+                  Pipeline Stage Override
+                </label>
+                <span
+                  data-folder-modal-job-summary="true"
+                  className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--text-muted)]"
+                >
+                  {getCustomerJobSummaryBadge(customer).text}
+                </span>
+              </div>
               <select
                 autoComplete="off"
                 data-folder-status-select="true"
@@ -842,8 +854,8 @@ export const FolderViewModal: React.FC<FolderViewModalProps> = ({
               const stage = normalizePipelineStage(j.status);
               const stageMeta = PIPELINE_STAGE_META[stage];
               const statusBg = isDraft ? '#64748b' : stageMeta.color;
-              const statusLabel = isDraft ? 'Draft / Unquoted' : stageMeta.label;
               const statusTextColor = isDraft ? '#ffffff' : stageMeta.textColor;
+              const selectedJobStatus: JobProject['status'] = isDraft ? 'DRAFT' : stage;
 
               const estSnap = getEstimateSnapshot(j);
               const estTotals = computeSnapshotTotals(estSnap);
@@ -856,6 +868,17 @@ export const FolderViewModal: React.FC<FolderViewModalProps> = ({
                   ? `${formatScheduledDate(resolvedJobDate)} ➔ ${formatScheduledDate(j.schedEndDate)}`
                   : formatScheduledDate(resolvedJobDate)
                 : 'No Date Set';
+
+              const handleInlineJobStatusChange = (nextStatus: JobProject['status']) => {
+                const updatedJobs = (customer.jobs || []).map((item) =>
+                  item.id === j.id ? { ...item, status: nextStatus } : item
+                );
+                onUpdateCustomer({
+                  ...customer,
+                  jobs: updatedJobs,
+                  lastActive: Date.now(),
+                });
+              };
 
               const handleFinalBillPdf = (action: 'OPEN' | 'DOWNLOAD') => {
                 if (j.finalBill) {
@@ -910,14 +933,37 @@ export const FolderViewModal: React.FC<FolderViewModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Status Pill + Single Header Calendar Controls */}
+                  {/* Inline Job Status Selector + Single Header Calendar Controls */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-dashed border-[var(--border)]">
-                    <span
+                    <select
+                      aria-label={`Status for ${j.title || `Project #${idx + 1}`}`}
+                      data-job-status-select={j.id}
+                      value={selectedJobStatus}
+                      onChange={(e) =>
+                        handleInlineJobStatusChange(e.target.value as JobProject['status'])
+                      }
                       style={{ backgroundColor: statusBg, color: statusTextColor }}
-                      className="text-[8.5px] font-black uppercase px-2 py-0.5 rounded"
+                      className="text-[9.5px] font-black uppercase px-2 py-1 rounded cursor-pointer outline-none border border-black/15 shadow-xs"
                     >
-                      {statusLabel}
-                    </span>
+                      <option value="DRAFT" className="bg-[#16171d] text-white font-semibold">
+                        Draft / Unquoted
+                      </option>
+                      <option value="PENDING" className="bg-[#16171d] text-white font-semibold">
+                        Pending / Lead
+                      </option>
+                      <option value="SCHEDULED" className="bg-[#16171d] text-white font-semibold">
+                        Scheduled
+                      </option>
+                      <option value="ACTIVE" className="bg-[#16171d] text-white font-semibold">
+                        Active
+                      </option>
+                      <option value="COMPLETED" className="bg-[#16171d] text-white font-semibold">
+                        Complete / Paid
+                      </option>
+                      <option value="ARCHIVED" className="bg-[#16171d] text-white font-semibold">
+                        Archived / Not Paid
+                      </option>
+                    </select>
 
                     {j.schedDate ? (
                       <div className="flex items-center gap-1.5 shrink-0">

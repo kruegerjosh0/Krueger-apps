@@ -777,6 +777,230 @@ export function getCustomerPipelineStage(customer: Customer): PipelineStage {
   return 'ARCHIVED';
 }
 
+export interface CustomerFolderAutoSyncAction {
+  previousStage: PipelineStage;
+  nextStage: PipelineStage;
+  /** Value to restore on customer.statusOverride if user clicks Undo */
+  undoStatusOverride: string;
+  toastMessage: string;
+}
+
+export interface CustomerFolderSyncResult {
+  customer: Customer;
+  autoSyncAction: CustomerFolderAutoSyncAction | null;
+}
+
+/**
+ * Automatically synchronizes a parent Customer Folder's status (`statusOverride`) whenever
+ * an individual child job's status changes or a new job is added, while preserving manual
+ * folder-level status overrides when the user directly changes the folder dropdown.
+ */
+export function syncCustomerFolderStatusFromJobs(
+  prevCustomer: Customer | undefined,
+  nextCustomer: Customer
+): CustomerFolderSyncResult {
+  if (!prevCustomer) {
+    return { customer: nextCustomer, autoSyncAction: null };
+  }
+
+  const normalizeOverrideKey = (raw?: string | null): string => {
+    const trimmed = (raw || '').trim().toUpperCase();
+    if (!trimmed || trimmed === 'AUTO') return 'AUTO';
+    return normalizePipelineStage(trimmed);
+  };
+
+  const prevOverride = normalizeOverrideKey(prevCustomer.statusOverride);
+  const nextOverride = normalizeOverrideKey(nextCustomer.statusOverride);
+
+  // Respect explicit manual changes to the parent folder's status dropdown
+  if (prevOverride !== nextOverride) {
+    return { customer: nextCustomer, autoSyncAction: null };
+  }
+
+  const prevJobs = prevCustomer.jobs || [];
+  const nextJobs = nextCustomer.jobs || [];
+  const prevJobStageById = new Map<number, PipelineStage>();
+  prevJobs.forEach((j) => {
+    prevJobStageById.set(j.id, normalizePipelineStage(j.status));
+  });
+
+  const addedJobs: JobProject[] = [];
+  const statusChangedJobs: Array<{
+    job: JobProject;
+    prevStage?: PipelineStage;
+    nextStage: PipelineStage;
+  }> = [];
+
+  nextJobs.forEach((j) => {
+    const nextStage = normalizePipelineStage(j.status);
+    if (!prevJobStageById.has(j.id)) {
+      addedJobs.push(j);
+      statusChangedJobs.push({ job: j, nextStage });
+    } else {
+      const prevStage = prevJobStageById.get(j.id)!;
+      if (prevStage !== nextStage) {
+        statusChangedJobs.push({ job: j, prevStage, nextStage });
+      }
+    }
+  });
+
+  const removedJobsCount = prevJobs.filter(
+    (pj) => !nextJobs.some((nj) => nj.id === pj.id)
+  ).length;
+
+  if (statusChangedJobs.length === 0 && addedJobs.length === 0 && removedJobsCount === 0) {
+    return { customer: nextCustomer, autoSyncAction: null };
+  }
+
+  const prevEffectiveStage = getCustomerPipelineStage(prevCustomer);
+  const nextStages = nextJobs.map((j) => normalizePipelineStage(j.status));
+  const hasActive = nextStages.includes('ACTIVE');
+  const hasCompleted = nextStages.includes('COMPLETED');
+
+  const openJobs = nextJobs.filter((j) => {
+    const stage = normalizePipelineStage(j.status);
+    return stage !== 'COMPLETED' && stage !== 'ARCHIVED';
+  });
+  const allOpenAreScheduled =
+    openJobs.length > 0 &&
+    openJobs.every(
+      (j) => normalizePipelineStage(j.status) === 'SCHEDULED' || isJobScheduled(j, nextCustomer)
+    );
+  const allClosedWithComplete =
+    nextJobs.length > 0 &&
+    hasCompleted &&
+    nextJobs.every((j) => {
+      const stage = normalizePipelineStage(j.status);
+      return stage === 'COMPLETED' || stage === 'ARCHIVED';
+    });
+
+  const customerLabel = (nextCustomer.name || 'Customer').trim() || 'Customer';
+  let targetStage: PipelineStage | null = null;
+  let toastMessage = '';
+
+  if (allClosedWithComplete && prevEffectiveStage !== 'COMPLETED') {
+    targetStage = 'COMPLETED';
+    toastMessage = `All jobs complete — moved ${customerLabel} to Completed`;
+  } else if (openJobs.length > 0) {
+    const markedActive = statusChangedJobs.some((c) => c.nextStage === 'ACTIVE');
+    const markedScheduled = statusChangedJobs.some((c) => c.nextStage === 'SCHEDULED');
+    const reopenedFromClosed = statusChangedJobs.some(
+      (c) =>
+        c.nextStage === 'PENDING' &&
+        (c.prevStage === 'COMPLETED' || c.prevStage === 'ARCHIVED')
+    );
+    const jobAdded = addedJobs.length > 0;
+
+    if (markedActive) {
+      if (prevEffectiveStage !== 'ACTIVE') {
+        targetStage = 'ACTIVE';
+        toastMessage = `Moved ${customerLabel} to Active`;
+      }
+    } else if (markedScheduled) {
+      const desired: PipelineStage = hasActive ? 'ACTIVE' : 'SCHEDULED';
+      if (prevEffectiveStage !== desired) {
+        targetStage = desired;
+        toastMessage = `Moved ${customerLabel} to ${desired === 'ACTIVE' ? 'Active' : 'Scheduled'}`;
+      }
+    } else if (
+      (jobAdded || reopenedFromClosed) &&
+      (prevEffectiveStage === 'COMPLETED' || prevEffectiveStage === 'ARCHIVED')
+    ) {
+      const desired: PipelineStage = hasActive
+        ? 'ACTIVE'
+        : allOpenAreScheduled
+        ? 'SCHEDULED'
+        : 'ACTIVE';
+      targetStage = desired;
+      toastMessage = `Moved ${customerLabel} to ${desired === 'ACTIVE' ? 'Active' : 'Scheduled'}`;
+    }
+  }
+
+  if (!targetStage) {
+    return { customer: nextCustomer, autoSyncAction: null };
+  }
+
+  // Ensure Undo genuinely restores the previous visible folder stage even if statusOverride was AUTO
+  const undoStatusOverride = prevOverride !== 'AUTO' ? prevOverride : prevEffectiveStage;
+
+  return {
+    customer: {
+      ...nextCustomer,
+      statusOverride: targetStage,
+      lastActive: Date.now(),
+    },
+    autoSyncAction: {
+      previousStage: prevEffectiveStage,
+      nextStage: targetStage,
+      undoStatusOverride,
+      toastMessage,
+    },
+  };
+}
+
+export type JobSummaryBadgeTone = 'active' | 'scheduled' | 'pending' | 'completed' | 'archived' | 'muted';
+
+export interface CustomerJobSummaryBadge {
+  text: string;
+  tone: JobSummaryBadgeTone;
+  totalJobs: number;
+}
+
+/**
+ * Formats a compact job-count summary badge for Customer Folder cards
+ * (e.g., "1/1 Complete", "1 Active, 1 Complete", "2 Scheduled", "0 Jobs").
+ */
+export function getCustomerJobSummaryBadge(customer: Customer): CustomerJobSummaryBadge {
+  const jobs = customer.jobs || [];
+  const totalJobs = jobs.length;
+  if (totalJobs === 0) {
+    return { text: '0 Jobs', tone: 'muted', totalJobs: 0 };
+  }
+
+  let active = 0;
+  let scheduled = 0;
+  let pending = 0;
+  let complete = 0;
+  let archived = 0;
+
+  jobs.forEach((j) => {
+    const stage = normalizePipelineStage(j.status);
+    if (stage === 'ACTIVE') active += 1;
+    else if (stage === 'SCHEDULED') scheduled += 1;
+    else if (stage === 'COMPLETED') complete += 1;
+    else if (stage === 'ARCHIVED') archived += 1;
+    else pending += 1;
+  });
+
+  if (complete === totalJobs) {
+    return { text: `${complete}/${totalJobs} Complete`, tone: 'completed', totalJobs };
+  }
+
+  if (archived === totalJobs) {
+    return { text: `${archived}/${totalJobs} Archived`, tone: 'archived', totalJobs };
+  }
+
+  const parts: string[] = [];
+  if (active > 0) parts.push(`${active} Active`);
+  if (scheduled > 0) parts.push(`${scheduled} Scheduled`);
+  if (pending > 0) parts.push(`${pending} Pending`);
+  if (complete > 0) parts.push(`${complete} Complete`);
+  if (archived > 0) parts.push(`${archived} Archived`);
+
+  let tone: JobSummaryBadgeTone = 'muted';
+  if (active > 0) tone = 'active';
+  else if (scheduled > 0) tone = 'scheduled';
+  else if (pending > 0) tone = 'pending';
+  else if (complete > 0) tone = 'completed';
+  else if (archived > 0) tone = 'archived';
+
+  return {
+    text: parts.join(', '),
+    tone,
+    totalJobs,
+  };
+}
+
 /**
  * Safely parses a YYYY-MM-DD date string into local midnight timestamp (avoids UTC shift bugs).
  */

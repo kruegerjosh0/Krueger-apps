@@ -70,6 +70,8 @@ import {
   deepCloneDocumentSnapshot,
   getEstimateSnapshot,
   getFinalBillSnapshot,
+  getDocumentSnapshotSyncFingerprint,
+  syncEstimateIntoFinalBill,
 } from '../../utils/projectHelpers';
 import {
   HOME_BASE,
@@ -400,6 +402,11 @@ export const JobModal: React.FC<JobModalProps> = ({
   );
   const [copiedFromEstimateBanner, setCopiedFromEstimateBanner] =
     useState<boolean>(initCopiedFromEst);
+  const [estimateSyncedToFinalBill, setEstimateSyncedToFinalBill] = useState<boolean>(false);
+  const skipNextEstimateSyncRef = useRef<boolean>(true);
+  const lastSyncedEstimateFingerprintRef = useRef<string>(
+    getDocumentSnapshotSyncFingerprint(initEstSnap)
+  );
 
   // Top-level Interior / Exterior mode switch
   const [jobType, setJobType] = useState<JobSurfaceType>(initJobType);
@@ -650,6 +657,9 @@ export const JobModal: React.FC<JobModalProps> = ({
     setEstimateDraft(estSnap);
     setFinalBillDraft(billSnap);
     setCopiedFromEstimateBanner(copiedFresh);
+    setEstimateSyncedToFinalBill(false);
+    skipNextEstimateSyncRef.current = true;
+    lastSyncedEstimateFingerprintRef.current = getDocumentSnapshotSyncFingerprint(estSnap);
 
     setTitle(job?.title || '');
     setStatus(
@@ -1412,6 +1422,59 @@ export const JobModal: React.FC<JobModalProps> = ({
     };
   };
 
+  // One-way real-time auto-sync (Estimate -> Final Bill):
+  // Any edit made on the Estimate tab immediately updates an initialized Final Bill
+  // while strictly preserving any payments/deposits already recorded on the Final Bill.
+  // Edits made directly on the Final Bill tab never modify or overwrite the Estimate tab.
+  useEffect(() => {
+    if (activeDocMode !== 'ESTIMATE') return;
+    const liveSnap = captureCurrentFormSnapshot();
+    const nextFingerprint = getDocumentSnapshotSyncFingerprint(liveSnap);
+
+    if (skipNextEstimateSyncRef.current) {
+      skipNextEstimateSyncRef.current = false;
+      lastSyncedEstimateFingerprintRef.current = nextFingerprint;
+      return;
+    }
+
+    if (nextFingerprint === lastSyncedEstimateFingerprintRef.current) return;
+
+    lastSyncedEstimateFingerprintRef.current = nextFingerprint;
+    setEstimateDraft(liveSnap);
+    setFinalBillDraft((prevBill) => {
+      if (!prevBill) return prevBill;
+      setEstimateSyncedToFinalBill(true);
+      return syncEstimateIntoFinalBill(liveSnap, prevBill, constants);
+    });
+  }, [
+    activeDocMode,
+    jobType,
+    showLaborTotal,
+    showOverallTotal,
+    matsIncluded,
+    customerSuppliedPaint,
+    customerSuppliedSupplies,
+    internalNotes,
+    paintRate,
+    paintPricePerGal,
+    manualPaintPrice,
+    autoCalcCoatings,
+    autoCoatingsCost,
+    repairRate,
+    disc,
+    discType,
+    discLabel,
+    effectiveTaxRate,
+    paymentTerms,
+    matVal,
+    sunVal,
+    payments,
+    prepScope,
+    scope,
+    rooms,
+    repairs,
+  ]);
+
   const getCustomerContactPatch = (): CustomerContactPatch | undefined => {
     const combinedAddress = formatAddressParts({
       street: clientStreet,
@@ -1438,17 +1501,26 @@ export const JobModal: React.FC<JobModalProps> = ({
   const buildSavedJobPayload = (options?: { ensureFinalBill?: boolean }): JobProject => {
     const activeSnapshot = captureCurrentFormSnapshot();
     const nextEstimate =
-      activeDocMode === 'ESTIMATE' ? activeSnapshot : deepCloneDocumentSnapshot(estimateDraft);
-    let nextFinalBill =
-      activeDocMode === 'FINAL_BILL'
+      activeDocMode === 'ESTIMATE'
         ? activeSnapshot
-        : finalBillDraft
-        ? deepCloneDocumentSnapshot(finalBillDraft)
-        : null;
+        : deepCloneDocumentSnapshot(estimateDraft, constants);
+
+    let nextFinalBill: ProjectDocumentSnapshot | null;
+    if (activeDocMode === 'FINAL_BILL') {
+      nextFinalBill = activeSnapshot;
+    } else if (finalBillDraft) {
+      const estimateChangedSinceBaseline =
+        getDocumentSnapshotSyncFingerprint(activeSnapshot) !==
+        lastSyncedEstimateFingerprintRef.current;
+      nextFinalBill = estimateChangedSinceBaseline
+        ? syncEstimateIntoFinalBill(activeSnapshot, finalBillDraft, constants)
+        : deepCloneDocumentSnapshot(finalBillDraft, constants);
+    } else {
+      nextFinalBill = null;
+    }
 
     if (options?.ensureFinalBill && !nextFinalBill) {
-      nextFinalBill = deepCloneDocumentSnapshot(nextEstimate);
-      nextFinalBill.updatedAt = new Date().toISOString();
+      nextFinalBill = syncEstimateIntoFinalBill(nextEstimate, null, constants);
     }
 
     const mirrorSnap = nextFinalBill || nextEstimate;
@@ -1476,7 +1548,7 @@ export const JobModal: React.FC<JobModalProps> = ({
       paymentTerms: mirrorSnap.paymentTerms || '',
       matVal: mirrorSnap.matVal,
       sunVal: mirrorSnap.sunVal,
-      depo: 0,
+      depo: Number(mirrorSnap.depo) || 0,
       payments: mirrorSnap.payments,
       internalNotes: mirrorSnap.internalNotes,
       prepScope: mirrorSnap.prepScope,
@@ -1506,20 +1578,34 @@ export const JobModal: React.FC<JobModalProps> = ({
     const currentSnap = captureCurrentFormSnapshot();
 
     if (nextMode === 'FINAL_BILL') {
+      const currentFingerprint = getDocumentSnapshotSyncFingerprint(currentSnap);
+      const estimateChanged =
+        !skipNextEstimateSyncRef.current &&
+        currentFingerprint !== lastSyncedEstimateFingerprintRef.current;
       setEstimateDraft(currentSnap);
+      lastSyncedEstimateFingerprintRef.current = currentFingerprint;
+
       if (!finalBillDraft) {
-        const copiedBill = deepCloneDocumentSnapshot(currentSnap);
+        const copiedBill = syncEstimateIntoFinalBill(currentSnap, null, constants);
         setFinalBillDraft(copiedBill);
         setCopiedFromEstimateBanner(true);
         loadSnapshotIntoForm(copiedBill);
+      } else if (estimateChanged) {
+        const syncedBill = syncEstimateIntoFinalBill(currentSnap, finalBillDraft, constants);
+        setFinalBillDraft(syncedBill);
+        setCopiedFromEstimateBanner(true);
+        loadSnapshotIntoForm(syncedBill);
       } else {
-        setCopiedFromEstimateBanner(false);
+        setCopiedFromEstimateBanner(estimateSyncedToFinalBill);
         loadSnapshotIntoForm(finalBillDraft);
       }
+      setEstimateSyncedToFinalBill(false);
       setActiveDocMode('FINAL_BILL');
     } else {
       setFinalBillDraft(currentSnap);
       setCopiedFromEstimateBanner(false);
+      setEstimateSyncedToFinalBill(false);
+      skipNextEstimateSyncRef.current = true;
       loadSnapshotIntoForm(estimateDraft);
       setActiveDocMode('ESTIMATE');
     }
@@ -1535,6 +1621,8 @@ export const JobModal: React.FC<JobModalProps> = ({
     onToast(
       activeDocMode === 'FINAL_BILL'
         ? '✔ Final Bill Saved (Estimate untouched)'
+        : saved.finalBill
+        ? '✔ Estimate Saved & Synced to Final Bill'
         : '✔ Estimate Saved'
     );
     onClose();
@@ -1614,6 +1702,10 @@ export const JobModal: React.FC<JobModalProps> = ({
     loadSnapshotIntoForm(blankSnap);
     if (activeDocMode === 'ESTIMATE') {
       setEstimateDraft(blankSnap);
+      lastSyncedEstimateFingerprintRef.current = getDocumentSnapshotSyncFingerprint(blankSnap);
+      setFinalBillDraft((prevBill) =>
+        prevBill ? syncEstimateIntoFinalBill(blankSnap, prevBill, constants) : prevBill
+      );
     } else {
       setFinalBillDraft(blankSnap);
     }
@@ -1959,18 +2051,27 @@ export const JobModal: React.FC<JobModalProps> = ({
             </div>
 
             {activeDocMode === 'FINAL_BILL' && copiedFromEstimateBanner && (
-              <div className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10.5px] font-bold">
-                Copied from Estimate — edits here only affect Final Bill.
+              <div
+                data-doc-sync-banner="final-bill-synced"
+                className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10.5px] font-bold"
+              >
+                Synced from Estimate — edits here only affect Final Bill (Estimate stays untouched).
               </div>
             )}
             {activeDocMode === 'FINAL_BILL' && !copiedFromEstimateBanner && (
-              <div className="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300/90 text-[10px] font-semibold">
-                Separate Final Bill document — original Estimate stays untouched.
+              <div
+                data-doc-sync-banner="final-bill-isolated"
+                className="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300/90 text-[10px] font-semibold"
+              >
+                Editing Final Bill — changes here stay on Final Bill and won&apos;t overwrite Estimate.
               </div>
             )}
             {activeDocMode === 'ESTIMATE' && finalBillDraft && (
-              <div className="px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[10px] font-semibold">
-                Editing original Estimate — your separate Final Bill stays untouched.
+              <div
+                data-doc-sync-banner="estimate-autosync"
+                className="px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[10px] font-semibold"
+              >
+                Editing Estimate — changes auto-sync to Final Bill (logged payments preserved).
               </div>
             )}
           </div>

@@ -1338,6 +1338,41 @@ export function hasFinalBill(job: JobProject): boolean {
 }
 
 /**
+ * Produces a deterministic fingerprint of all document fields (excluding `updatedAt`)
+ * so real-time Estimate -> Final Bill sync only fires when a field actually changes.
+ */
+export function getDocumentSnapshotSyncFingerprint(snap: ProjectDocumentSnapshot): string {
+  const { updatedAt: _ignoreUpdatedAt, ...comparable } = snap;
+  return JSON.stringify(comparable);
+}
+
+/**
+ * One-way sync: projects all rooms, prep, scope, repairs, paint rates, gallons/coatings,
+ * sundries, discounts, tax, terms, and flags from the Estimate snapshot into the Final Bill
+ * snapshot, while strictly preserving any payments/deposits already recorded on the Final Bill.
+ */
+export function syncEstimateIntoFinalBill(
+  estimateSnap: ProjectDocumentSnapshot,
+  existingFinalBill?: ProjectDocumentSnapshot | null,
+  constants?: Partial<SystemConstants> | null
+): ProjectDocumentSnapshot {
+  const synced = deepCloneDocumentSnapshot(estimateSnap, constants);
+  const existingPayments = Array.isArray(existingFinalBill?.payments)
+    ? existingFinalBill.payments.map((p) => ({ ...p }))
+    : [];
+  const existingDepo = Number(existingFinalBill?.depo) || 0;
+
+  if (existingPayments.length > 0) {
+    synced.payments = existingPayments;
+  }
+  if (existingDepo > 0) {
+    synced.depo = existingDepo;
+  }
+  synced.updatedAt = new Date().toISOString();
+  return synced;
+}
+
+/**
  * Normalizes a legacy project record so `estimate` is explicitly populated
  * and `finalBill` defaults to `null` if undefined.
  */

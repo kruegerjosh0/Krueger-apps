@@ -4,6 +4,7 @@ import {
   Calendar,
   CalendarPlus,
   ChevronDown,
+  ClipboardCheck,
   CloudSun,
   CloudUpload,
   Contact,
@@ -45,10 +46,14 @@ import {
   PAINT_SHEEN_OPTIONS,
   getDefaultPaintPricePerGal,
   resolveEffectivePaintPricePerGal,
-  getRoomQuickPresetsForJobType,
+  getPrepCategoriesForJobType,
   getSurfaceRepairPresetsForJobType,
   normalizePipelineStage,
   formatScheduledDate,
+  isPrepLineChecked,
+  togglePrepScopeLine,
+  hasAnyCheckedPrepLine,
+  clearChecklistPrepLines,
   cleanOptionalSpec,
   computeRoomSqft,
   computeRoomExactGallons,
@@ -409,12 +414,14 @@ export const JobModal: React.FC<JobModalProps> = ({
     !Boolean((customer.name || '').trim())
   );
 
-  // Secondary collapsible accordion drawers start COLLAPSED by default
+  // Collapsible accordion drawers (Prep Checklist starts open inside Scope of Work; secondary drawers start collapsed)
   const [openDrawers, setOpenDrawers] = useState<{
+    prepChecklist: boolean;
     repairsSection: boolean;
     pricingTerms: boolean;
     internalNotes: boolean;
   }>({
+    prepChecklist: true,
     repairsSection: false,
     pricingTerms: false,
     internalNotes: false,
@@ -465,6 +472,7 @@ export const JobModal: React.FC<JobModalProps> = ({
     Array.isArray(initialActiveSnap.rooms) ? initialActiveSnap.rooms.map(sanitizeRoom) : []
   );
   const [expandedRooms, setExpandedRooms] = useState<Record<number, boolean>>({});
+  const [expandedRoomPrep, setExpandedRoomPrep] = useState<Record<number, boolean>>({});
   const [customProductMode, setCustomProductMode] = useState<Record<number, boolean>>({});
   const [expandedRoomMeasure, setExpandedRoomMeasure] = useState<Record<number, boolean>>({});
   const [roomMeasureSurface, setRoomMeasureSurface] = useState<Record<number, 'WALLS' | 'FLAT'>>(
@@ -597,6 +605,7 @@ export const JobModal: React.FC<JobModalProps> = ({
     setScope(snap.scope || '');
     setRooms(Array.isArray(snap.rooms) ? snap.rooms.map(sanitizeRoom) : []);
     setExpandedRooms({});
+    setExpandedRoomPrep({});
     setCustomProductMode({});
     setExpandedRoomMeasure({});
     setRoomMeasureSurface({});
@@ -672,6 +681,7 @@ export const JobModal: React.FC<JobModalProps> = ({
     setWeatherAlert(null);
     setMoreMenuOpen(false);
     setOpenDrawers({
+      prepChecklist: true,
       repairsSection: false,
       pricingTerms: false,
       internalNotes: false,
@@ -880,8 +890,8 @@ export const JobModal: React.FC<JobModalProps> = ({
   });
   const balanceDue = Math.max(0, grossTotal - totalPaid);
 
-  // Filtered room quick presets & repair presets matching Interior / Exterior switch
-  const filteredRoomQuickPresets = getRoomQuickPresetsForJobType(jobType);
+  // Filtered prep categories & repair presets matching Interior / Exterior switch
+  const filteredPrepCategories = getPrepCategoriesForJobType(jobType);
   const filteredRepairPresets = getSurfaceRepairPresetsForJobType(jobType);
 
   const shiftIndexMap = <T,>(map: Record<number, T>, removedIdx: number): Record<number, T> => {
@@ -1097,9 +1107,30 @@ export const JobModal: React.FC<JobModalProps> = ({
     setRooms((prev) => prev.map((room) => ({ ...room, og: '' })));
   };
 
+  const toggleRoomPrepItem = (roomIndex: number, item: string) => {
+    setRooms((prev) =>
+      prev.map((room, idx) => {
+        if (idx !== roomIndex) return room;
+        const currentPrep = Array.isArray(room.prep) ? room.prep : [];
+        const exists = currentPrep.includes(item);
+        return {
+          ...room,
+          prep: exists ? currentPrep.filter((p) => p !== item) : [...currentPrep, item],
+        };
+      })
+    );
+  };
+
+  const clearRoomPrepItems = (roomIndex: number) => {
+    setRooms((prev) =>
+      prev.map((room, idx) => (idx === roomIndex ? { ...room, prep: [] } : room))
+    );
+  };
+
   const removeRoom = (index: number) => {
     setRooms((prev) => prev.filter((_, i) => i !== index));
     setExpandedRooms((prev) => shiftIndexMap(prev, index));
+    setExpandedRoomPrep((prev) => shiftIndexMap(prev, index));
     setExpandedRoomMeasure((prev) => shiftIndexMap(prev, index));
     setRoomMeasureSurface((prev) => shiftIndexMap(prev, index));
     setCustomProductMode((prev) => shiftIndexMap(prev, index));
@@ -1596,6 +1627,26 @@ export const JobModal: React.FC<JobModalProps> = ({
   };
 
   // Compact badges for collapsed accordion bars
+  const checkedJobPrepCount = filteredPrepCategories.reduce(
+    (sum, category) =>
+      sum + category.items.filter((opt) => isPrepLineChecked(prepScope, opt)).length,
+    0
+  );
+  const totalRoomPrepCount = rooms.reduce(
+    (sum, r) => sum + (Array.isArray(r.prep) ? r.prep.length : 0),
+    0
+  );
+  const hasJobPrepText = Boolean(prepScope.trim() || scope.trim());
+
+  const prepSummaryBadge = (() => {
+    const parts: string[] = [];
+    if (checkedJobPrepCount > 0) parts.push(`${checkedJobPrepCount} prep`);
+    if (totalRoomPrepCount > 0) parts.push(`${totalRoomPrepCount} room prep`);
+    if (customerSuppliedPaint || customerSuppliedSupplies) parts.push('Cust. supplied');
+    if (parts.length === 0 && hasJobPrepText) parts.push('Scope set');
+    return parts.slice(0, 2).join(' • ') || undefined;
+  })();
+
   const repairsSummaryBadge =
     repairs.length > 0
       ? repairsBreakdown.isAllFlat
@@ -2520,24 +2571,6 @@ export const JobModal: React.FC<JobModalProps> = ({
             </div>
 
             <div className="p-3.5 space-y-3">
-            {/* Quick-Add Room / Scope Preset Pills (Mode-Aware: Interior & Exterior Support) */}
-            <div
-              data-room-presets="true"
-              className="flex items-center gap-1.5 overflow-x-auto pb-1 -mx-0.5 px-0.5"
-            >
-              {filteredRoomQuickPresets.map((preset) => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  data-room-preset={preset.title}
-                  onClick={() => handleAddRoom(preset.title)}
-                  className="shrink-0 min-h-[34px] px-3 py-1.5 rounded-full bg-[var(--bg)] hover:bg-[#FACC15]/15 border border-[var(--editor-muted-card-border)] hover:border-[#FACC15]/60 text-[11px] font-extrabold text-[var(--text)] hover:text-[#FACC15] cursor-pointer active:scale-95 transition-all whitespace-nowrap"
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-
             {/* Room Cards List (Empty on brand-new estimates until user adds one) */}
             {rooms.length === 0 ? (
               <div
@@ -2546,7 +2579,7 @@ export const JobModal: React.FC<JobModalProps> = ({
               >
                 <p className="text-xs font-bold text-[var(--text)]">No rooms or surfaces added yet</p>
                 <p className="text-[11px] text-[var(--text-muted)]">
-                  Tap a quick preset above or add a blank room card below.
+                  Tap &ldquo;+ Add Room or Section&rdquo; below to add a room or surface.
                 </p>
               </div>
             ) : (
@@ -2560,6 +2593,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                   const isRoomOpen = Boolean(expandedRooms[idx]);
                   const isMeasureOpen = Boolean(expandedRoomMeasure[idx]);
                   const measureSurface = getRoomMeasureSurfaceMode(idx, room);
+                  const roomPrepCount = Array.isArray(room.prep) ? room.prep.length : 0;
                   const cleanProd = cleanOptionalSpec(room.prod);
                   const cleanSheen = cleanOptionalSpec(room.sheen);
                   const cleanColor = cleanOptionalSpec(room.color);
@@ -2977,6 +3011,18 @@ export const JobModal: React.FC<JobModalProps> = ({
                                 <Paintbrush className="w-3 h-3 text-[var(--accent)]" />
                                 <span>Paint Product &amp; Color</span>
                               </span>
+                              {roomPrepCount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenDrawers((prev) => ({ ...prev, prepChecklist: true }));
+                                    setExpandedRoomPrep((prev) => ({ ...prev, [idx]: true }));
+                                  }}
+                                  className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] cursor-pointer"
+                                >
+                                  ✓ {roomPrepCount} prep item{roomPrepCount === 1 ? '' : 's'}
+                                </button>
+                              )}
                             </div>
 
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -3112,6 +3158,244 @@ export const JobModal: React.FC<JobModalProps> = ({
             </button>
             </div>
           </section>
+
+          {/* RESTORED QUICK-TAP PREP SECTION: Prep & Setup Checklist (Filtered by Interior / Exterior) */}
+          <AccordionDrawer
+            id="prep-checklist"
+            title="Prep & Setup Checklist"
+            subtitle={`Quick-tap ${jobType === 'EXTERIOR' ? 'Exterior' : 'Interior'} prep tasks, room prep & shopping flags`}
+            badge={prepSummaryBadge}
+            icon={<ClipboardCheck className="w-4 h-4" />}
+            isOpen={openDrawers.prepChecklist}
+            onToggle={() => toggleDrawer('prepChecklist')}
+          >
+            {/* Quick-Tap Job Prep & Setup Checklist (Filtered by Job Mode) */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <label className="text-[10px] uppercase font-extrabold text-[#FACC15] tracking-wider">
+                    {jobType === 'EXTERIOR' ? 'Exterior' : 'Interior'} Prep &amp; Setup Checklist
+                  </label>
+                  <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-[var(--bg)] border border-[var(--editor-muted-card-border)] text-[var(--text-muted)]">
+                    {jobType}
+                  </span>
+                </div>
+                {hasAnyCheckedPrepLine(prepScope) && (
+                  <button
+                    type="button"
+                    data-clear-prep-btn="true"
+                    onClick={() => setPrepScope((prev) => clearChecklistPrepLines(prev))}
+                    className="text-[10px] font-bold text-red-400 hover:underline cursor-pointer"
+                  >
+                    Clear Prep
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-2" data-prep-checklist-mode={jobType}>
+                {filteredPrepCategories.map((category) => (
+                  <div
+                    key={category.id}
+                    className="bg-[var(--bg)] border border-[var(--editor-muted-card-border)] rounded-xl p-2.5 space-y-2"
+                  >
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1.5">
+                      <span>{category.icon}</span>
+                      <span>{category.label}</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {category.items.map((prepOption) => {
+                        const checked = isPrepLineChecked(prepScope, prepOption);
+                        return (
+                          <button
+                            key={prepOption.label}
+                            type="button"
+                            data-prep-option={prepOption.label}
+                            aria-pressed={checked}
+                            title={prepOption.scopeText}
+                            onClick={() =>
+                              setPrepScope((prev) => togglePrepScopeLine(prev, prepOption))
+                            }
+                            className={`min-h-[34px] text-[11px] px-2.5 py-1.5 rounded-lg border transition-all cursor-pointer flex items-center gap-1.5 active:scale-95 ${
+                              checked
+                                ? 'bg-[#FACC15] text-[#111111] border-[#FACC15] font-black shadow-xs'
+                                : 'bg-[var(--surface)] text-[var(--text)] border-[var(--editor-muted-card-border)] hover:border-[#FACC15]/60 font-semibold'
+                            }`}
+                          >
+                            <span>{checked ? '✓' : '+'}</span>
+                            <span>{prepOption.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <textarea
+                rows={4}
+                autoComplete="off"
+                data-prep-scope-textarea="true"
+                value={prepScope}
+                onChange={(e) => setPrepScope(e.target.value)}
+                placeholder="Selected prep scope lines appear here — or type custom prep notes..."
+                className="w-full bg-[var(--bg)] border border-[var(--editor-muted-card-border)] focus:border-[#FACC15] text-[var(--text)] rounded-xl p-2.5 text-xs leading-relaxed outline-none"
+              />
+            </div>
+
+            {/* Per-Room Prep Checklists */}
+            {rooms.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-[var(--editor-muted-card-border)]/70">
+                <div className="text-[10px] uppercase font-extrabold text-[var(--text-muted)] tracking-wider">
+                  Per-Room Prep Checklist
+                </div>
+                {rooms.map((room, idx) => {
+                  const selectedRoomPrep = Array.isArray(room.prep) ? room.prep : [];
+                  const isRoomPrepOpen = !!expandedRoomPrep[idx];
+                  return (
+                    <div
+                      key={idx}
+                      className="bg-[var(--bg)] border border-[var(--editor-muted-card-border)] rounded-xl overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedRoomPrep((prev) => ({ ...prev, [idx]: !prev[idx] }))
+                        }
+                        className="w-full min-h-[42px] px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-white/[0.03] cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-xs font-bold text-[var(--text)] truncate">
+                            {room.n.trim() || `Room #${idx + 1}`}
+                          </span>
+                          {selectedRoomPrep.length > 0 && (
+                            <span className="text-[9.5px] font-black px-1.5 py-0.5 rounded-full bg-[#FACC15]/15 text-[#FACC15] border border-[#FACC15]/35 shrink-0">
+                              {selectedRoomPrep.length} selected
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[10px] font-bold text-[var(--text-muted)] shrink-0">
+                          {isRoomPrepOpen ? 'Hide' : 'Select'}
+                        </span>
+                      </button>
+
+                      {!isRoomPrepOpen && selectedRoomPrep.length > 0 && (
+                        <div className="px-3 pb-2 flex flex-wrap gap-1">
+                          {selectedRoomPrep.map((item) => (
+                            <span
+                              key={item}
+                              className="text-[9.5px] font-bold bg-[#FACC15]/15 text-[#FACC15] border border-[#FACC15]/35 px-1.5 py-0.5 rounded"
+                            >
+                              ✓ {item}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {isRoomPrepOpen && (
+                        <div className="p-2.5 border-t border-[var(--editor-muted-card-border)] space-y-2.5 bg-[var(--surface)]/60">
+                          {filteredPrepCategories.map((category) => (
+                            <div key={category.id} className="space-y-1.5">
+                              <div className="text-[9.5px] font-extrabold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1">
+                                <span>{category.icon}</span>
+                                <span>{category.label}</span>
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {category.items.map((prepOption) => {
+                                  const isSelected = selectedRoomPrep.includes(prepOption.label);
+                                  return (
+                                    <button
+                                      key={prepOption.label}
+                                      type="button"
+                                      title={prepOption.scopeText}
+                                      onClick={() => toggleRoomPrepItem(idx, prepOption.label)}
+                                      className={`min-h-[32px] text-[10.5px] px-2.5 py-1 rounded-lg border transition-all cursor-pointer flex items-center gap-1 active:scale-95 ${
+                                        isSelected
+                                          ? 'bg-[#FACC15] text-[#111111] border-[#FACC15] font-black'
+                                          : 'bg-[var(--bg)] text-[var(--text)] border-[var(--editor-muted-card-border)] hover:border-[#FACC15]/60 font-semibold'
+                                      }`}
+                                    >
+                                      <span>{isSelected ? '✓' : '+'}</span>
+                                      <span>{prepOption.label}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ))}
+                          {selectedRoomPrep.length > 0 && (
+                            <div className="flex justify-end pt-1 border-t border-[var(--editor-muted-card-border)]/60">
+                              <button
+                                type="button"
+                                onClick={() => clearRoomPrepItems(idx)}
+                                className="text-[10px] font-bold text-red-400 hover:underline cursor-pointer"
+                              >
+                                Clear room prep ({selectedRoomPrep.length})
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* General Scope Notes */}
+            <div className="pt-2 border-t border-[var(--editor-muted-card-border)]/70">
+              <label className="text-[10px] uppercase font-bold text-[var(--text-muted)] block mb-1">
+                General Scope Notes
+              </label>
+              <textarea
+                rows={2}
+                autoComplete="off"
+                data-general-scope-textarea="true"
+                value={scope}
+                onChange={(e) => setScope(e.target.value)}
+                placeholder="Apply 2 full coats of latex satin on walls, semi-gloss on baseboards and doors..."
+                className="w-full bg-[var(--bg)] border border-[var(--editor-muted-card-border)] focus:border-[#FACC15] text-[var(--text)] rounded-xl p-2.5 text-xs outline-none"
+              />
+            </div>
+
+            {/* Shopping List Flags & Action */}
+            <div className="bg-[var(--bg)] border border-[var(--editor-muted-card-border)] rounded-xl p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+                <label className="flex items-center gap-2 cursor-pointer font-bold text-[var(--text)]">
+                  <input
+                    type="checkbox"
+                    data-customer-supplied-paint="true"
+                    checked={customerSuppliedPaint}
+                    onChange={(e) => setCustomerSuppliedPaint(e.target.checked)}
+                    className="w-4 h-4 rounded"
+                  />
+                  <span>Customer Supplied Paint</span>
+                </label>
+
+                <label className="flex items-center gap-2 cursor-pointer font-bold text-[var(--text)]">
+                  <input
+                    type="checkbox"
+                    data-customer-supplied-supplies="true"
+                    checked={customerSuppliedSupplies}
+                    onChange={(e) => setCustomerSuppliedSupplies(e.target.checked)}
+                    className="w-4 h-4 rounded"
+                  />
+                  <span>Customer Supplied Supplies</span>
+                </label>
+              </div>
+
+              {onSendToShoppingList && (
+                <button
+                  type="button"
+                  data-job-send-shopping-btn="true"
+                  onClick={handleTriggerShoppingList}
+                  className="w-full min-h-[42px] py-2 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-400/50 text-emerald-200 font-extrabold text-xs rounded-xl cursor-pointer transition-transform active:scale-[0.99] flex items-center justify-center gap-2"
+                >
+                  <ShoppingCart className="w-4 h-4" />
+                  <span>Generate Materials &amp; Shopping List</span>
+                </button>
+              )}
+            </div>
+          </AccordionDrawer>
 
           {/* DEDICATED DRAWER: Repairs & Hourly Labor (Sky Blue Accent) */}
           <AccordionDrawer

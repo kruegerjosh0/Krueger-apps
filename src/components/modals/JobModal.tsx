@@ -527,7 +527,23 @@ export const JobModal: React.FC<JobModalProps> = ({
   const [manualMiles, setManualMiles] = useState<boolean>(
     Boolean(job?.manualMiles || (job?.rtMiles && job.rtMiles > 0))
   );
-  const [workDays, setWorkDays] = useState<number>(job?.workDays || 1);
+  const resolveInitialWorkDays = (raw: unknown): number => {
+    if (raw === 0 || raw === '0') return 0;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 1;
+  };
+  const commitWorkDaysDraft = (raw: string): number => {
+    const trimmed = raw.trim();
+    if (trimmed === '') return 1;
+    const parsed = parseInt(trimmed, 10);
+    if (!Number.isFinite(parsed) || parsed < 0) return 1;
+    return parsed;
+  };
+
+  const initialWorkDays = resolveInitialWorkDays(job?.workDays);
+  const [workDays, setWorkDays] = useState<number>(initialWorkDays);
+  const [workDaysInput, setWorkDaysInput] = useState<string>(String(initialWorkDays));
+  const justFocusedWorkDaysRef = useRef<boolean>(false);
   const [actualMaterialsPaid, setActualMaterialsPaid] = useState<string>(
     job?.actualMaterialsPaid !== undefined && job?.actualMaterialsPaid !== null
       ? String(job.actualMaterialsPaid)
@@ -681,7 +697,9 @@ export const JobModal: React.FC<JobModalProps> = ({
         : estimateRoundTripMilesFromHomeBase(customer.address, customer.lat, customer.lng);
     setRtMiles(autoRt);
     setManualMiles(Boolean(job?.manualMiles || (job?.rtMiles && job.rtMiles > 0)));
-    setWorkDays(job?.workDays || 1);
+    const nextWorkDays = resolveInitialWorkDays(job?.workDays);
+    setWorkDays(nextWorkDays);
+    setWorkDaysInput(String(nextWorkDays));
     setActualMaterialsPaid(
       job?.actualMaterialsPaid !== undefined && job?.actualMaterialsPaid !== null
         ? String(job.actualMaterialsPaid)
@@ -891,7 +909,8 @@ export const JobModal: React.FC<JobModalProps> = ({
 
   const fiftyPercentDeposit = Math.round(grossTotal * 0.5);
   const effectiveIrsRate = Number(constants.irsRate) > 0 ? Number(constants.irsRate) : DEFAULT_IRS_MILEAGE_RATE;
-  const totalTripMiles = Math.round(rtMiles * Math.max(1, workDays) * 10) / 10;
+  const effectiveWorkDays = Math.max(0, workDays);
+  const totalTripMiles = Math.round(rtMiles * effectiveWorkDays * 10) / 10;
   const estMileageDeduction = (totalTripMiles * effectiveIrsRate).toFixed(2);
 
   let totalPaid = 0;
@@ -1556,7 +1575,7 @@ export const JobModal: React.FC<JobModalProps> = ({
       rooms: mirrorSnap.rooms,
       repairs: mirrorSnap.repairs,
       rtMiles,
-      workDays: Math.max(1, workDays || 1),
+      workDays: commitWorkDaysDraft(workDaysInput),
       manualMiles,
       actualMaterialsPaid:
         actualMaterialsPaid.trim() === ''
@@ -1699,6 +1718,7 @@ export const JobModal: React.FC<JobModalProps> = ({
     setWeatherAlert(null);
     setClientSig('');
     setWorkDays(1);
+    setWorkDaysInput('1');
     loadSnapshotIntoForm(blankSnap);
     if (activeDocMode === 'ESTIMATE') {
       setEstimateDraft(blankSnap);
@@ -4444,13 +4464,47 @@ export const JobModal: React.FC<JobModalProps> = ({
                       <input
                         id="internal-job-days"
                         data-internal-job-days="true"
-                        type="number"
-                        min="1"
-                        step="1"
+                        type="text"
                         inputMode="numeric"
+                        pattern="[0-9]*"
                         autoComplete="off"
-                        value={workDays || 1}
-                        onChange={(e) => setWorkDays(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                        value={workDaysInput}
+                        placeholder="1"
+                        onFocus={(e) => {
+                          const el = e.currentTarget;
+                          justFocusedWorkDaysRef.current = true;
+                          el.select();
+                          requestAnimationFrame(() => {
+                            try {
+                              el.setSelectionRange(0, el.value.length);
+                            } catch {
+                              // Ignore selection errors on unsupported inputs
+                            }
+                          });
+                        }}
+                        onMouseUp={(e) => {
+                          if (justFocusedWorkDaysRef.current) {
+                            e.preventDefault();
+                            justFocusedWorkDaysRef.current = false;
+                          }
+                        }}
+                        onChange={(e) => {
+                          justFocusedWorkDaysRef.current = false;
+                          const digitsOnly = e.target.value.replace(/[^\d]/g, '');
+                          setWorkDaysInput(digitsOnly);
+                          if (digitsOnly !== '') {
+                            const parsed = parseInt(digitsOnly, 10);
+                            if (Number.isFinite(parsed) && parsed >= 0) {
+                              setWorkDays(parsed);
+                            }
+                          }
+                        }}
+                        onBlur={() => {
+                          justFocusedWorkDaysRef.current = false;
+                          const committed = commitWorkDaysDraft(workDaysInput);
+                          setWorkDays(committed);
+                          setWorkDaysInput(String(committed));
+                        }}
                         className="w-full min-h-[38px] bg-[var(--surface)] border border-[var(--border)] focus:border-[#38BDF8] text-[var(--text)] rounded-lg px-2.5 py-1.5 text-sm sm:text-xs outline-none font-bold tabular-nums"
                       />
                     </div>
@@ -4464,8 +4518,8 @@ export const JobModal: React.FC<JobModalProps> = ({
                     <span className="font-bold text-[var(--text)] tabular-nums">
                       Total Miles: <strong className="text-[#38BDF8]">{totalTripMiles.toFixed(1)} mi</strong>{' '}
                       <span className="text-[var(--text-muted)] font-normal">
-                        ({(Math.round(rtMiles * 10) / 10).toFixed(1)} × {Math.max(1, workDays || 1)}{' '}
-                        {Math.max(1, workDays || 1) === 1 ? 'trip' : 'trips'})
+                        ({(Math.round(rtMiles * 10) / 10).toFixed(1)} × {effectiveWorkDays}{' '}
+                        {effectiveWorkDays === 1 ? 'trip' : 'trips'})
                       </span>
                     </span>
                     <span className="font-black text-[#34D399] tabular-nums">

@@ -349,7 +349,7 @@ export function buildAnnualTaxReport(
 
       const sundriesCost = Math.round(totals.sundriesCost || 0);
       const repairsCost = Math.round(totals.repairLaborTotal || 0);
-      const workDays = Math.max(1, Number(j.workDays) || 1);
+      const workDays = j.workDays === 0 ? 0 : Math.max(1, Number(j.workDays) || 1);
 
       // Always mark linked mileage entries as matched so unchecked jobs never leak mileage into standalone trips
       const jobKey = `${c.id}:${j.id}`;

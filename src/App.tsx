@@ -1691,22 +1691,28 @@ export default function App() {
       (nextCust.statusOverride || '').toUpperCase() === 'COMPLETED';
 
     const jobsToAutoLog: Array<{ id: number | 'folder'; title: string; workDays: number }> =
-      newlyCompletedJobs.map((j) => ({
-        id: j.id,
-        title: j.title || '',
-        workDays: Math.max(1, Number(j.workDays) || 1),
-      }));
+      newlyCompletedJobs
+        .map((j) => ({
+          id: j.id,
+          title: j.title || '',
+          workDays: j.workDays === 0 ? 0 : Math.max(1, Number(j.workDays) || 1),
+        }))
+        .filter((j) => j.workDays > 0);
 
     if (jobsToAutoLog.length === 0 && folderJustCompleted) {
       const targetJob =
         (nextCust.jobs || []).find((j) => !isJobCompletedOrPaid(j.status)) ||
         (nextCust.jobs || [])[0] ||
         null;
-      jobsToAutoLog.push({
-        id: targetJob ? targetJob.id : 'folder',
-        title: targetJob?.title || '',
-        workDays: Math.max(1, Number(targetJob?.workDays) || 1),
-      });
+      const targetDays =
+        targetJob?.workDays === 0 ? 0 : Math.max(1, Number(targetJob?.workDays) || 1);
+      if (targetDays > 0) {
+        jobsToAutoLog.push({
+          id: targetJob ? targetJob.id : 'folder',
+          title: targetJob?.title || '',
+          workDays: targetDays,
+        });
+      }
     }
 
     if (jobsToAutoLog.length > 0) {
@@ -3538,9 +3544,13 @@ export default function App() {
                     : Math.max(0, Math.round(patch.actualMaterialsPaid * 100) / 100);
               }
               if ('totalMiles' in patch && typeof patch.totalMiles === 'number') {
-                const days = Math.max(1, Number(j.workDays) || 1);
                 const safeTotal = Math.max(0, patch.totalMiles);
-                nextJob.rtMiles = Math.round((safeTotal / days) * 1000) / 1000;
+                const rawDays = j.workDays === 0 ? 0 : Math.max(1, Number(j.workDays) || 1);
+                const days = rawDays === 0 && safeTotal > 0 ? 1 : rawDays;
+                if (rawDays === 0 && safeTotal > 0) {
+                  nextJob.workDays = 1;
+                }
+                nextJob.rtMiles = days > 0 ? Math.round((safeTotal / days) * 1000) / 1000 : 0;
                 nextJob.manualMiles = true;
               }
               return nextJob;

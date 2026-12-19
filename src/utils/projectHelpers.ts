@@ -1046,6 +1046,72 @@ export function getLocalTodayIso(): string {
   return `${y}-${m}-${d}`;
 }
 
+/**
+ * Normalizes a saved document date (YYYY-MM-DD, M/D/YYYY, MM/DD/YYYY, or ISO timestamp)
+ * into a local YYYY-MM-DD string suitable for `<input type="date">` without UTC shift bugs.
+ * Returns empty string when empty or unparseable.
+ */
+export function normalizeDocumentDateIso(raw?: string | null): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+
+  const isoDateOnly = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (isoDateOnly) {
+    const year = Number(isoDateOnly[1]);
+    const month = Number(isoDateOnly[2]);
+    const day = Number(isoDateOnly[3]);
+    const probe = new Date(year, month - 1, day);
+    if (
+      probe.getFullYear() === year &&
+      probe.getMonth() === month - 1 &&
+      probe.getDate() === day
+    ) {
+      return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+    return '';
+  }
+
+  const usDateOnly = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (usDateOnly) {
+    const month = Number(usDateOnly[1]);
+    const day = Number(usDateOnly[2]);
+    const year = Number(usDateOnly[3]);
+    const probe = new Date(year, month - 1, day);
+    if (
+      probe.getFullYear() === year &&
+      probe.getMonth() === month - 1 &&
+      probe.getDate() === day
+    ) {
+      return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+    return '';
+  }
+
+  const parsed = new Date(trimmed);
+  if (!Number.isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, '0');
+    const d = String(parsed.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  return '';
+}
+
+/**
+ * Formats a document date cleanly as zero-padded MM/DD/YYYY (e.g., "04/05/2026")
+ * for customer-facing Estimate and Final Bill PDF headers.
+ */
+export function formatDocumentDateMmDdYyyy(
+  raw?: string | null,
+  fallbackToToday = true
+): string {
+  const iso = normalizeDocumentDateIso(raw) || (fallbackToToday ? getLocalTodayIso() : '');
+  if (!iso) return '';
+  const [y, m, d] = iso.split('-');
+  return `${m}/${d}/${y}`;
+}
+
 function normalizePrepLine(line: string): string {
   return line
     .replace(/^[-•*]\s*/, '')
@@ -1228,6 +1294,7 @@ export function deepCloneDocumentSnapshot(
     repairs: Array.isArray(snap.repairs)
       ? snap.repairs.map((rep) => normalizeRepairItem(rep, effectiveRepairRate))
       : [],
+    documentDate: normalizeDocumentDateIso(snap.documentDate) || undefined,
     updatedAt: snap.updatedAt,
   };
 }
@@ -1263,6 +1330,7 @@ export function createBlankDocumentSnapshot(
     scope: '',
     rooms: [],
     repairs: [],
+    documentDate: getLocalTodayIso(),
   };
 }
 
@@ -1274,11 +1342,18 @@ export function getEstimateSnapshot(
   job: JobProject,
   constants?: Partial<SystemConstants> | null
 ): ProjectDocumentSnapshot {
+  const resolvedEstimateDate =
+    normalizeDocumentDateIso(job.estimate?.documentDate) ||
+    normalizeDocumentDateIso(job.estimateDate) ||
+    normalizeDocumentDateIso(job.date) ||
+    getLocalTodayIso();
+
   if (job.estimate) {
     return deepCloneDocumentSnapshot(
       {
         ...job.estimate,
         jobType: job.estimate.jobType || job.jobType || 'INTERIOR',
+        documentDate: resolvedEstimateDate,
       },
       constants
     );
@@ -1318,6 +1393,7 @@ export function getEstimateSnapshot(
       scope: job.scope || '',
       rooms: Array.isArray(job.rooms) ? job.rooms : [],
       repairs: Array.isArray(job.repairs) ? job.repairs : [],
+      documentDate: resolvedEstimateDate,
     },
     constants
   );
@@ -1330,7 +1406,19 @@ export function getFinalBillSnapshot(
   job: JobProject,
   constants?: Partial<SystemConstants> | null
 ): ProjectDocumentSnapshot | null {
-  return job.finalBill ? deepCloneDocumentSnapshot(job.finalBill, constants) : null;
+  if (!job.finalBill) return null;
+  const resolvedBillDate =
+    normalizeDocumentDateIso(job.finalBill.documentDate) ||
+    normalizeDocumentDateIso(job.finalBillDate) ||
+    normalizeDocumentDateIso(job.date) ||
+    getLocalTodayIso();
+  return deepCloneDocumentSnapshot(
+    {
+      ...job.finalBill,
+      documentDate: resolvedBillDate,
+    },
+    constants
+  );
 }
 
 export function hasFinalBill(job: JobProject): boolean {
@@ -1338,18 +1426,20 @@ export function hasFinalBill(job: JobProject): boolean {
 }
 
 /**
- * Produces a deterministic fingerprint of all document fields (excluding `updatedAt`)
- * so real-time Estimate -> Final Bill sync only fires when a field actually changes.
+ * Produces a deterministic fingerprint of all document fields (excluding `updatedAt` and `documentDate`)
+ * so real-time Estimate -> Final Bill sync only fires when scope/pricing fields change
+ * while keeping Estimate Date and Final Bill Date completely independent.
  */
 export function getDocumentSnapshotSyncFingerprint(snap: ProjectDocumentSnapshot): string {
-  const { updatedAt: _ignoreUpdatedAt, ...comparable } = snap;
+  const { updatedAt: _ignoreUpdatedAt, documentDate: _ignoreDocumentDate, ...comparable } = snap;
   return JSON.stringify(comparable);
 }
 
 /**
  * One-way sync: projects all rooms, prep, scope, repairs, paint rates, gallons/coatings,
  * sundries, discounts, tax, terms, and flags from the Estimate snapshot into the Final Bill
- * snapshot, while strictly preserving any payments/deposits already recorded on the Final Bill.
+ * snapshot, while strictly preserving any payments/deposits and independent Final Bill Date
+ * already recorded on the Final Bill (or defaulting a newly created Final Bill to today's date).
  */
 export function syncEstimateIntoFinalBill(
   estimateSnap: ProjectDocumentSnapshot,
@@ -1361,6 +1451,7 @@ export function syncEstimateIntoFinalBill(
     ? existingFinalBill.payments.map((p) => ({ ...p }))
     : [];
   const existingDepo = Number(existingFinalBill?.depo) || 0;
+  const preservedBillDate = normalizeDocumentDateIso(existingFinalBill?.documentDate);
 
   if (existingPayments.length > 0) {
     synced.payments = existingPayments;
@@ -1368,6 +1459,7 @@ export function syncEstimateIntoFinalBill(
   if (existingDepo > 0) {
     synced.depo = existingDepo;
   }
+  synced.documentDate = preservedBillDate || getLocalTodayIso();
   synced.updatedAt = new Date().toISOString();
   return synced;
 }
@@ -1381,6 +1473,8 @@ export function normalizeLegacyJob(job: JobProject): JobProject {
   const finalBill = getFinalBillSnapshot(job);
   return {
     ...job,
+    estimateDate: estimate.documentDate,
+    ...(finalBill?.documentDate ? { finalBillDate: finalBill.documentDate } : {}),
     estimate,
     finalBill,
   };
@@ -1656,13 +1750,25 @@ export function applySnapshotToJobForPdf(
   job: JobProject,
   type: 'ESTIMATE' | 'BILL' | 'MASTER RECORD'
 ): JobProject {
-  const snap =
+  const estSnap = getEstimateSnapshot(job);
+  const billSnap = getFinalBillSnapshot(job);
+  const snap = type === 'ESTIMATE' ? estSnap : billSnap || estSnap;
+
+  const resolvedDocDateIso =
     type === 'ESTIMATE'
-      ? getEstimateSnapshot(job)
-      : getFinalBillSnapshot(job) || getEstimateSnapshot(job);
+      ? normalizeDocumentDateIso(estSnap.documentDate) ||
+        normalizeDocumentDateIso(job.estimateDate) ||
+        normalizeDocumentDateIso(job.date) ||
+        getLocalTodayIso()
+      : normalizeDocumentDateIso(billSnap?.documentDate) ||
+        normalizeDocumentDateIso(job.finalBillDate) ||
+        getLocalTodayIso();
 
   return {
     ...job,
+    date: formatDocumentDateMmDdYyyy(resolvedDocDateIso),
+    estimateDate: estSnap.documentDate,
+    ...(billSnap?.documentDate ? { finalBillDate: billSnap.documentDate } : {}),
     jobType: snap.jobType || job.jobType || 'INTERIOR',
     showLaborTotal: snap.showLaborTotal,
     showOverallTotal: snap.showOverallTotal,
@@ -1697,9 +1803,11 @@ export function applySnapshotToJobForPdf(
  * ("Draft / Unquoted") so existing room dimensions, prep tasks, and scope can be reused cleanly.
  */
 export function duplicateJobProject(source: JobProject): JobProject {
+  const todayIso = getLocalTodayIso();
   const estCopy = getEstimateSnapshot(source);
   estCopy.payments = [];
   estCopy.depo = 0;
+  estCopy.documentDate = todayIso;
   estCopy.updatedAt = new Date().toISOString();
 
   const baseTitle = (source.title || 'Project').trim();
@@ -1708,7 +1816,9 @@ export function duplicateJobProject(source: JobProject): JobProject {
   return {
     id: Date.now() + Math.floor(Math.random() * 1000),
     title: copyTitle,
-    date: new Date().toLocaleDateString(),
+    date: formatDocumentDateMmDdYyyy(todayIso),
+    estimateDate: todayIso,
+    finalBillDate: undefined,
     jobType: estCopy.jobType || source.jobType || 'INTERIOR',
     status: 'DRAFT',
     showLaborTotal: estCopy.showLaborTotal,

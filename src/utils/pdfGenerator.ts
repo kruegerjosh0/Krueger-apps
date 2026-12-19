@@ -21,6 +21,8 @@ import {
   computeSnapshotTotals,
   normalizePipelineStage,
   formatScheduledDate,
+  formatDocumentDateMmDdYyyy,
+  normalizeDocumentDateIso,
 } from './projectHelpers';
 import { KRUEGER_BUSINESS_CARD, getQrMatrix } from './businessCard';
 import { AnnualTaxReportData, TAX_MILEAGE_ORIGIN, formatIrsRate } from './annualTaxReport';
@@ -397,7 +399,7 @@ export async function generateEstimateOrBillPdf(
   };
 
 
-  // 3. METADATA SECTION: Customer Contact (Name, Address, Phone, Email) on Left; Date & Scheduled Date on Right
+  // 3. METADATA SECTION: Customer Contact (Name, Address, Phone, Email) on Left; Document Date on Right
   checkPageBreak(72);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
@@ -435,32 +437,14 @@ export async function generateEstimateOrBillPdf(
     leftY += emailLines.length * 12.5;
   }
 
-  // Right Column: Document Date + Scheduled Job Date (when set)
+  // Right Column: Document Date only (MM/DD/YYYY) — scheduled dates remain internal-only
   let rightY = metaStartY;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(10);
   doc.setTextColor(50, 50, 50);
-  doc.text(job.date || new Date().toLocaleDateString(), rightMargin, rightY, { align: 'right' });
+  const formattedDocDate = formatDocumentDateMmDdYyyy(job.date);
+  doc.text(formattedDocDate, rightMargin, rightY, { align: 'right' });
   rightY += 15;
-
-  const rawSchedDate = (job.schedDate || job.scheduledDate || job.startDate || '').trim();
-  if (rawSchedDate) {
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
-    doc.setTextColor(0, 0, 0);
-    doc.text('SCHEDULED DATE:', rightMargin, rightY, { align: 'right' });
-    rightY += 12;
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9.5);
-    doc.setTextColor(50, 50, 50);
-    const schedLabel =
-      job.schedEndDate && job.schedEndDate.trim() && job.schedEndDate.trim() !== rawSchedDate
-        ? `${formatScheduledDate(rawSchedDate)} – ${formatScheduledDate(job.schedEndDate.trim())}`
-        : formatScheduledDate(rawSchedDate);
-    doc.text(schedLabel, rightMargin, rightY, { align: 'right' });
-    rightY += 13;
-  }
 
   y = Math.max(leftY, rightY) + 8;
 
@@ -1107,24 +1091,10 @@ export async function generateEstimateOrBillPdf(
       .replace(/^-+|-+$/g, '') || 'Client';
 
   const formatFileDate = (rawDate?: string): string => {
-    if (rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate.trim())) {
-      return rawDate.trim();
-    }
-    if (rawDate) {
-      const parsed = new Date(rawDate);
-      if (!Number.isNaN(parsed.getTime())) {
-        const y = parsed.getFullYear();
-        const m = String(parsed.getMonth() + 1).padStart(2, '0');
-        const d = String(parsed.getDate()).padStart(2, '0');
-        return `${y}-${m}-${d}`;
-      }
-    }
-    return getLocalTodayIso();
+    return normalizeDocumentDateIso(rawDate) || getLocalTodayIso();
   };
 
-  const docDateSlug = formatFileDate(
-    type === 'BILL' ? getLocalTodayIso() : job.date
-  );
+  const docDateSlug = formatFileDate(job.date);
   const docTypeSlug =
     type === 'BILL'
       ? 'Final-Bill'

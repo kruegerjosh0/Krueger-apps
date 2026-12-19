@@ -25,6 +25,8 @@ import {
   resolveEarliestCustomerScheduledDate,
   getEstimateSnapshot,
   getFinalBillSnapshot,
+  syncEstimateIntoFinalBill,
+  formatDocumentDateMmDdYyyy,
   computeSnapshotTotals,
   getCustomerJobSummaryBadge,
 } from '../../utils/projectHelpers';
@@ -885,11 +887,11 @@ export const FolderViewModal: React.FC<FolderViewModalProps> = ({
                   onGenerateDoc(j, 'BILL', action);
                   return;
                 }
-                // Auto-initialize finalBill as an independent deep copy of estimate so View PDF / Download work immediately
-                const initializedBill = getEstimateSnapshot(j);
-                initializedBill.updatedAt = new Date().toISOString();
+                // Auto-initialize finalBill as an independent copy of estimate with today's Final Bill Date
+                const initializedBill = syncEstimateIntoFinalBill(getEstimateSnapshot(j), null);
                 const updatedJob: JobProject = {
                   ...j,
+                  finalBillDate: initializedBill.documentDate,
                   finalBill: initializedBill,
                 };
                 const updatedJobs = (customer.jobs || []).map((item) =>
@@ -1030,6 +1032,9 @@ export const FolderViewModal: React.FC<FolderViewModalProps> = ({
                       <span className="text-[9.5px] font-black uppercase tracking-wider text-[#f1c40f] flex items-center gap-1">
                         <span>📄</span>
                         <span>Estimate</span>
+                        <span className="text-[9px] font-bold text-[var(--text-muted)] normal-case tracking-normal tabular-nums">
+                          • {formatDocumentDateMmDdYyyy(estSnap.documentDate || j.estimateDate || j.date)}
+                        </span>
                       </span>
                       <span className="text-[11px] font-black text-[#f1c40f]">
                         Est: ${estTotals.grossTotal.toLocaleString()}
@@ -1075,6 +1080,11 @@ export const FolderViewModal: React.FC<FolderViewModalProps> = ({
                       <span className="text-[9.5px] font-black uppercase tracking-wider text-[#30d158] flex items-center gap-1">
                         <span>💳</span>
                         <span>Final Bill</span>
+                        {billSnap && (
+                          <span className="text-[9px] font-bold text-[var(--text-muted)] normal-case tracking-normal tabular-nums">
+                            • {formatDocumentDateMmDdYyyy(billSnap.documentDate || j.finalBillDate)}
+                          </span>
+                        )}
                       </span>
                       {billTotals ? (
                         <span className="text-[11px] font-black text-[#30d158]">

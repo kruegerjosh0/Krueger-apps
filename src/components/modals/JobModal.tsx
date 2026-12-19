@@ -50,6 +50,9 @@ import {
   getSurfaceRepairPresetsForJobType,
   normalizePipelineStage,
   formatScheduledDate,
+  getLocalTodayIso,
+  normalizeDocumentDateIso,
+  formatDocumentDateMmDdYyyy,
   isPrepLineChecked,
   togglePrepScopeLine,
   hasAnyCheckedPrepLine,
@@ -377,7 +380,7 @@ export const JobModal: React.FC<JobModalProps> = ({
   const startInBill = initialDocMode === 'FINAL_BILL';
   const initCopiedFromEst = startInBill && !initExistingBill;
   const initBillSnap = startInBill
-    ? initExistingBill || deepCloneDocumentSnapshot(initEstSnap, constants)
+    ? initExistingBill || syncEstimateIntoFinalBill(initEstSnap, null, constants)
     : initExistingBill;
   const initialActiveSnap = startInBill && initBillSnap ? initBillSnap : initEstSnap;
 
@@ -457,6 +460,9 @@ export const JobModal: React.FC<JobModalProps> = ({
   );
   const [schedDate, setSchedDate] = useState(job?.schedDate || '');
   const [schedEndDate, setSchedEndDate] = useState(job?.schedEndDate || '');
+  const [documentDate, setDocumentDate] = useState<string>(
+    normalizeDocumentDateIso(initialActiveSnap.documentDate) || getLocalTodayIso()
+  );
 
   const [showLaborTotal, setShowLaborTotal] = useState(initialActiveSnap.showLaborTotal ?? true);
   const [showOverallTotal, setShowOverallTotal] = useState(
@@ -646,6 +652,7 @@ export const JobModal: React.FC<JobModalProps> = ({
       shouldAutoCalcCoatingsForSnapshot(snap, constants.spreadRate || 350, nextGalPrice)
     );
     setPayments(snap.payments ? snap.payments.map((p) => ({ ...p })) : []);
+    setDocumentDate(normalizeDocumentDateIso(snap.documentDate) || getLocalTodayIso());
   };
 
   // Populate client contact fields and reset project state when switching customer or opening a different project
@@ -665,7 +672,7 @@ export const JobModal: React.FC<JobModalProps> = ({
     const openInBill = initialDocMode === 'FINAL_BILL';
     const copiedFresh = openInBill && !existingBill;
     const billSnap = openInBill
-      ? existingBill || deepCloneDocumentSnapshot(estSnap, constants)
+      ? existingBill || syncEstimateIntoFinalBill(estSnap, null, constants)
       : existingBill;
     const activeSnap = openInBill && billSnap ? billSnap : estSnap;
 
@@ -1437,13 +1444,14 @@ export const JobModal: React.FC<JobModalProps> = ({
       scope,
       rooms: cleanedRooms,
       repairs: repairs.map((rep) => ({ ...rep })),
+      documentDate: normalizeDocumentDateIso(documentDate) || getLocalTodayIso(),
       updatedAt: new Date().toISOString(),
     };
   };
 
   // One-way real-time auto-sync (Estimate -> Final Bill):
   // Any edit made on the Estimate tab immediately updates an initialized Final Bill
-  // while strictly preserving any payments/deposits already recorded on the Final Bill.
+  // while strictly preserving any payments/deposits and Final Bill Date already recorded.
   // Edits made directly on the Final Bill tab never modify or overwrite the Estimate tab.
   useEffect(() => {
     if (activeDocMode !== 'ESTIMATE') return;
@@ -1542,12 +1550,28 @@ export const JobModal: React.FC<JobModalProps> = ({
       nextFinalBill = syncEstimateIntoFinalBill(nextEstimate, null, constants);
     }
 
+    const estimateDocDate =
+      normalizeDocumentDateIso(nextEstimate.documentDate) ||
+      normalizeDocumentDateIso(job?.estimateDate) ||
+      normalizeDocumentDateIso(job?.date) ||
+      getLocalTodayIso();
+    nextEstimate.documentDate = estimateDocDate;
+
+    let finalBillDocDate: string | undefined;
+    if (nextFinalBill) {
+      finalBillDocDate =
+        normalizeDocumentDateIso(nextFinalBill.documentDate) || getLocalTodayIso();
+      nextFinalBill.documentDate = finalBillDocDate;
+    }
+
     const mirrorSnap = nextFinalBill || nextEstimate;
 
     return {
       id: job?.id || Date.now(),
       title: title.trim() || 'General Scope Project',
-      date: job?.date || new Date().toLocaleDateString(),
+      date: formatDocumentDateMmDdYyyy(estimateDocDate),
+      estimateDate: estimateDocDate,
+      ...(finalBillDocDate ? { finalBillDate: finalBillDocDate } : {}),
       jobType: mirrorSnap.jobType || jobType,
       status,
       showLaborTotal: mirrorSnap.showLaborTotal,
@@ -2162,6 +2186,69 @@ export const JobModal: React.FC<JobModalProps> = ({
               </div>
             </section>
 
+            {/* DOCUMENT DATE PICKER (Independent Estimate Date vs Final Bill Date shown in PDF top-right DATE: header) */}
+            <section
+              data-core-section="document-date"
+              className={`bg-[var(--editor-muted-card-bg)] border rounded-2xl px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                activeDocMode === 'FINAL_BILL'
+                  ? 'border-emerald-500/35'
+                  : 'border-[#f1c40f]/30'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
+                    activeDocMode === 'FINAL_BILL'
+                      ? 'bg-emerald-500/15 border-emerald-500/35 text-[#30d158]'
+                      : 'bg-[#f1c40f]/15 border-[#f1c40f]/35 text-[#f1c40f]'
+                  }`}
+                >
+                  <Calendar className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <label
+                    htmlFor="document-date-input"
+                    className={`text-xs font-extrabold block leading-tight ${
+                      activeDocMode === 'FINAL_BILL' ? 'text-[#30d158]' : 'text-[var(--text)]'
+                    }`}
+                  >
+                    {activeDocMode === 'FINAL_BILL' ? 'Final Bill Date' : 'Estimate Date'}
+                  </label>
+                  <p className="text-[10.5px] text-[var(--text-muted)] truncate mt-0.5 tabular-nums">
+                    PDF Header DATE: <span className="font-bold text-[var(--text)]">{formatDocumentDateMmDdYyyy(documentDate)}</span>
+                    {activeDocMode === 'FINAL_BILL' ? ' • Independent of Estimate' : ''}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <input
+                  id="document-date-input"
+                  data-document-date-input="true"
+                  data-doc-mode-date={activeDocMode}
+                  type="date"
+                  autoComplete="off"
+                  value={documentDate}
+                  onChange={(e) => setDocumentDate(e.target.value)}
+                  className={`flex-1 sm:flex-none min-h-[38px] bg-[var(--bg)] border text-[var(--text)] rounded-xl px-2.5 py-1.5 text-sm sm:text-xs font-bold tabular-nums outline-none ${
+                    activeDocMode === 'FINAL_BILL'
+                      ? 'border-emerald-500/40 focus:border-[#30d158]'
+                      : 'border-[var(--border)] focus:border-[#f1c40f]'
+                  }`}
+                />
+                {normalizeDocumentDateIso(documentDate) !== getLocalTodayIso() && (
+                  <button
+                    type="button"
+                    data-document-date-today-btn="true"
+                    onClick={() => setDocumentDate(getLocalTodayIso())}
+                    className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-[var(--bg)] hover:bg-[var(--border)]/50 border border-[var(--border)] text-[10.5px] font-extrabold text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer transition-colors shrink-0"
+                    title="Reset document date to today"
+                  >
+                    Today
+                  </button>
+                )}
+              </div>
+            </section>
+
             {/* FINAL BILL MODE PANEL: 50% Deposit Received, Balance Due, Change Orders & Extra Materials */}
             {activeDocMode === 'FINAL_BILL' && (
               <section
@@ -2593,7 +2680,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                           htmlFor="estimate-start-date"
                           className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] tracking-wider block mb-1"
                         >
-                          Scheduled Start Date
+                          Scheduled Start <span className="opacity-70 normal-case font-semibold">(Internal)</span>
                         </label>
                         <input
                           id="estimate-start-date"
@@ -2609,7 +2696,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                           htmlFor="estimate-end-date"
                           className="text-[9.5px] uppercase font-bold text-[var(--text-muted)] tracking-wider block mb-1"
                         >
-                          End Date
+                          End Date <span className="opacity-70 normal-case font-semibold">(Internal)</span>
                         </label>
                         <input
                           id="estimate-end-date"

@@ -68,6 +68,8 @@ export interface ProjectDocumentSnapshot {
   scope: string;
   rooms: RoomArea[];
   repairs: RepairItem[];
+  /** Independent document date in YYYY-MM-DD format (Estimate Date or Final Bill Date) */
+  documentDate?: string;
   updatedAt?: string;
 }
 
@@ -75,6 +77,10 @@ export interface JobProject {
   id: number;
   title: string;
   date: string;
+  /** Independent Estimate document date (YYYY-MM-DD) */
+  estimateDate?: string;
+  /** Independent Final Bill document date (YYYY-MM-DD) */
+  finalBillDate?: string;
   jobType?: JobSurfaceType;
   status:
     | 'DRAFT'
